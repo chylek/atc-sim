@@ -95,7 +95,7 @@ async function pttUp() {
     controllerSaid(text);
   } catch (e) { $('#heard').textContent = '–'; log('sys', 'ASR', e.message); }
 }
-const pttUi = () => { $('#ptt').classList.remove('rec'); $('#ptt').textContent = '🎙 Hold SPACE to talk'; };
+const pttUi = () => { $('#ptt').classList.remove('rec'); $('#ptt').textContent = '🎙 Hold to talk (SPACE)'; };
 const typing = () => document.activeElement?.tagName === 'INPUT';
 addEventListener('keydown', e => { if (e.code === 'Space' && !e.repeat && !typing()) { e.preventDefault(); pttDown(); } });
 addEventListener('keyup', e => { if (e.code === 'Space' && !typing()) { e.preventDefault(); pttUp(); } });
