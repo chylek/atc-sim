@@ -19,8 +19,8 @@ localStorage and sent only to `api.openai.com`, straight from the browser.
 
 | step | model |
 |---|---|
-| speech → text | `gpt-4o-transcribe`, prompt-biased with callsigns and fixes |
-| understanding + phraseology check | `gpt-4.1`, structured output |
+| speech → text | `gpt-transcribe`, prompt-biased with callsigns and fixes |
+| understanding + phraseology check | `gpt-5.6-sol` (reasoning off, ~1.5 s), structured output |
 | pilot voice | `gpt-4o-mini-tts`, accent per airline |
 
 No mic? Type transmissions into the text box instead.

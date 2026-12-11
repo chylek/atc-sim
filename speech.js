@@ -3,7 +3,7 @@
 // ponytail: OpenAI only; Azure/ElevenLabs would be two more transcribe()/speak() variants.
 
 const API = 'https://api.openai.com/v1';
-export const MODELS = { asr: 'gpt-4o-transcribe', nlu: 'gpt-4.1', tts: 'gpt-4o-mini-tts' };
+export const MODELS = { asr: 'gpt-transcribe', nlu: 'gpt-5.6-sol', tts: 'gpt-4o-mini-tts' }; // picked 2026-12-11 on latency + phraseology-judging quality
 export const getKey = () => localStorage.getItem('atc.openaiKey') || '';
 export const setKey = k => localStorage.setItem('atc.openaiKey', k.trim());
 
@@ -74,7 +74,7 @@ ${traffic.map(a => `- ${a.cs} (telephony "${a.spoken}"), ${a.type}, FL${Math.rou
 
 Transcript: "${text}"`;
   const r = await post('/chat/completions', {
-    model: MODELS.nlu, temperature: 0,
+    model: MODELS.nlu, reasoning_effort: 'none',
     messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: ctx }],
     response_format: { type: 'json_schema', json_schema: { name: 'atc', strict: true, schema: SCHEMA } },
   });
