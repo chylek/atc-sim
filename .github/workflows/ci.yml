@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch: # manual re-deploy (a re-run of a failed deploy trips over its duplicate artifact)
 
 permissions:
   contents: read
@@ -26,7 +27,7 @@ jobs:
   pages:
     # Only the files the browser needs; tests and tooling stay out of the site.
     needs: check
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       pages: write
