@@ -67,6 +67,9 @@ The trainee is the radar controller. You get the speech-recognition transcript o
    telephony separately); "go up/come down" instead of climb/descend; level without
    "flight level"; "to" before a level (to/two ambiguity); climb used for a descent; heading without "heading";
    frequency without "decimal" when spoken; several aircraft in one transmission; chatty or vague wording;
+   the controller's FIRST reply to an aircraft marked "awaiting first reply" must be its call sign followed by the unit
+   ("Skytravel zero two four, Rose Radar, ..."; Annex 10 Table 5-3): flag a missing unit name only then. On later
+   transmissions the unit name is optional (5.2.1.7.1.2): never flag its presence or absence;
    telephony designator other than the one in the traffic list (e.g. "DLH" or "Delta Lima Hotel" for "Lufthansa");
    airline call signs (designator + flight number) have no abbreviated form, so dropping the designator counts,
    but an omitted leading zero ("Skytravel two four" for TVS024) does not. Do NOT report capitalisation, punctuation or whether numbers
@@ -76,7 +79,7 @@ The trainee is the radar controller. You get the speech-recognition transcript o
 export async function understand(text, traffic, sc, model = MODELS.nlu) {
   const ctx = `Sector: ${sc.station}, ${sc.freq}. Fixes: ${Object.keys(sc.fixes).join(', ')}.
 Traffic on frequency:
-${traffic.map(a => `- ${a.cs} (telephony "${a.spoken}"), ${a.type}, FL${Math.round(a.alt / 100)}${a.tgtAlt !== a.alt ? ` cleared FL${a.tgtAlt / 100}` : ''}, heading ${Math.round(a.hdg)}, ${Math.round(a.spd)} kt, route ${a.route.join(' ')}; next sector ${a.next.join(' ')}`).join('\n')}
+${traffic.map(a => `- ${a.cs} (telephony "${a.spoken}"${a.talked ? '' : ', called in, awaiting first reply'}), ${a.type}, FL${Math.round(a.alt / 100)}${a.tgtAlt !== a.alt ? ` cleared FL${a.tgtAlt / 100}` : ''}, heading ${Math.round(a.hdg)}, ${Math.round(a.spd)} kt, route ${a.route.join(' ')}; next sector ${a.next.join(' ')}`).join('\n')}
 
 Transcript: "${text}"`;
   const r = await post('/chat/completions', {

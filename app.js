@@ -72,6 +72,7 @@ async function respond(text) {
     .finally(() => { tx.issues.forEach(i => game.penalise(`phraseology: ${i}`, -5)); judging.delete(grading); });
   judging.add(grading);
   const ac = game.acs.find(a => a.cs === res.callsign && !a.handedOff);
+  if (ac) ac.talked = true; // judge's snapshot (taken above) still says "first reply" for this one
   const reply = (who, line) => pilotSays(who, line, true); // no artificial reaction delay: the API round trips are enough
   if (!ac) {
     if (!traffic.length) return;
