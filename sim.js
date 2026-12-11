@@ -107,7 +107,7 @@ export function apply(ac, ins, sc) {
     case 'resume_speed': ac.tgtSpd = ac.spd0 ?? ac.tgtSpd; return 'resume normal speed';
     case 'direct': {
       const fix = v.toUpperCase();
-      if (!sc.fixes[fix]) return `say again fix`;
+      if (!Object.hasOwn(sc.fixes, fix)) return `say again fix`;
       const i = ac.plan.indexOf(fix);
       ac.route = i >= 0 ? ac.plan.slice(i) : [fix, ac.plan.at(-1)];
       ac.leg = 0; ac.lnav = true; ac.turn = null;
@@ -306,40 +306,58 @@ export class Game {
 export const VOICES = ['alloy', 'ash', 'ballad', 'coral', 'echo', 'fable', 'onyx', 'nova', 'sage', 'shimmer', 'verse'];
 
 // Returns a list of problems ([] = valid). tel = designator table (scenarios/telephony.js).
+// Scenario files are untrusted (imported, or written by a model). This checks structure, types, ranges and
+// lengths. It does NOT ban characters: any text may contain "CAP->KLF" or "<", because every place that
+// shows scenario text escapes it (app.js esc()/textContent/canvas) and a CSP blocks inline script.
 export function validateScenario(s, tel) {
-  const err = [], fixes = s?.fixes || {};
-  for (const k of ['id', 'name', 'level', 'brief', 'station', 'freq', 'radius', 'fixes', 'airways', 'flights']) if (s?.[k] == null) err.push(`missing ${k}`);
-  if (err.length) return err;
-  if (!(s.radius >= 30 && s.radius <= 60)) err.push(`radius ${s.radius} not in 30..60 NM`);
-  const text = /^[^<>&]{1,600}$/; // no markup in anything that ends up on screen or in prompts (rendering escapes too)
-  for (const k of ['id', 'name', 'level', 'brief', 'station', 'freq']) if (!text.test(String(s[k]))) err.push(`${k} has unsupported characters`);
+  try { return check(s, tel); } catch (e) { return [`malformed scenario (${e.message})`]; }
+}
+function check(s, tel) {
+  const err = [];
+  const str = (v, max) => typeof v === 'string' && v.length > 0 && v.length <= max;
+  const num = (v, lo, hi) => typeof v === 'number' && v >= lo && v <= hi; // '280' would pass >= and then concatenate
+  const has = (o, k) => typeof k === 'string' && Object.hasOwn(o, k); // never match inherited names like "toString"
+  if (!s || typeof s !== 'object') return ['not an object'];
+  if (!str(s.id, 40) || !/^[A-Za-z0-9_-]+$/.test(s.id)) err.push('id must be 1-40 letters, digits, _ or -');
+  for (const [k, max] of [['name', 40], ['level', 20], ['station', 40], ['brief', 600]]) if (!str(s[k], max)) err.push(`${k} must be text of 1-${max} characters`);
+  if (!/^1[1-3]\d\.\d{3}$/.test(s.freq)) err.push('freq must look like 128.475');
+  if (!num(s.radius, 30, 60)) err.push('radius must be 30..60 NM');
+  if (s.readbackErrors != null && !num(s.readbackErrors, 0, 1)) err.push('readbackErrors must be 0..1');
+  if (!s.fixes || typeof s.fixes !== 'object' || Array.isArray(s.fixes)) return [...err, 'fixes must be an object'];
+  if (!Array.isArray(s.airways) || !Array.isArray(s.flights)) return [...err, 'airways and flights must be arrays'];
+  const fixes = s.fixes;
+  if (Object.keys(fixes).length > 60) err.push('at most 60 fixes');
   for (const [n, p] of Object.entries(fixes)) {
-    if (!/^[A-Z]{3}$/.test(n)) err.push(`fix name ${n} must be 3 capital letters`);
-    if (!Array.isArray(p) || Math.hypot(p[0], p[1]) > s.radius) err.push(`fix ${n} outside the sector`);
+    if (!/^[A-Z]{3}$/.test(n)) err.push(`fix name ${n.slice(0, 20)} must be 3 capital letters`);
+    else if (!Array.isArray(p) || p.length !== 2 || !p.every(Number.isFinite)) err.push(`fix ${n} must be [x, y] numbers`);
+    else if (Math.hypot(...p) > s.radius) err.push(`fix ${n} outside the sector`);
   }
-  for (const chain of s.airways) for (const f of chain) if (!fixes[f]) err.push(`airway uses unknown fix ${f}`);
-  if (!s.flights.length) err.push('no flights');
-  if (new Set(s.flights.map(f => f.cs)).size !== s.flights.length) err.push('duplicate callsigns');
+  for (const chain of s.airways) {
+    if (!Array.isArray(chain)) { err.push('each airway must be a list of fixes'); continue; }
+    for (const f of chain) if (!has(fixes, f)) err.push(`airway uses unknown fix ${String(f).slice(0, 20)}`);
+  }
+  if (!s.flights.length || s.flights.length > 20) err.push('1-20 flights');
+  if (new Set(s.flights.map(f => f?.cs)).size !== s.flights.length) err.push('duplicate callsigns');
   for (const f of s.flights) {
-    const id = String(f.cs);
-    if (!/^[A-Z0-9]{3,8}$/.test(id)) { err.push(`callsign ${id.slice(0, 20)} must be 3-8 capital letters/digits`); continue; }
-    for (const v of [f.type, f.accent, f.next?.[0], ...(f.route || [])]) if (!text.test(String(v))) err.push(`${id}: text field has unsupported characters`);
-    for (const fx of f.route || []) if (!fixes[fx]) err.push(`${id}: unknown fix ${fx}`);
-    if (!(f.route?.length >= 2)) err.push(`${id}: route needs at least 2 fixes`);
-    else {
-      const [a, b] = [fixes[f.route[0]], fixes[f.route.at(-1)]];
-      if (a && Math.hypot(...a) < s.radius - 12) err.push(`${id}: entry fix ${f.route[0]} must be near the boundary (within 12 NM of it)`);
-      if (b && Math.hypot(...b) < s.radius - 12) err.push(`${id}: exit fix ${f.route.at(-1)} must be near the boundary (within 12 NM of it)`);
-    }
-    if (f.tel) { if (f.tel.toUpperCase() !== tel[f.cs.slice(0, 3)]) err.push(`${id}: telephony "${f.tel}" is not the designator of ${f.cs.slice(0, 3)}`); }
+    if (!f || typeof f !== 'object') { err.push('flight must be an object'); continue; }
+    const id = String(f.cs).slice(0, 20);
+    if (!/^[A-Z0-9]{3,8}$/.test(f.cs)) { err.push(`callsign ${id} must be 3-8 capital letters/digits`); continue; }
+    if (!Array.isArray(f.route) || f.route.length < 2 || f.route.length > 12) { err.push(`${id}: route must be 2-12 fixes`); continue; }
+    const bad = f.route.filter(fx => !has(fixes, fx));
+    if (bad.length) { err.push(`${id}: unknown fix ${String(bad[0]).slice(0, 20)}`); continue; }
+    if (Math.hypot(...fixes[f.route[0]]) < s.radius - 12) err.push(`${id}: entry fix ${f.route[0]} must be within 12 NM of the boundary`);
+    if (Math.hypot(...fixes[f.route.at(-1)]) < s.radius - 12) err.push(`${id}: exit fix ${f.route.at(-1)} must be within 12 NM of the boundary`);
+    if (f.tel) { if (typeof f.tel !== 'string' || f.tel.toUpperCase() !== tel[f.cs.slice(0, 3)]) err.push(`${id}: telephony "${String(f.tel).slice(0, 20)}" is not the designator of ${f.cs.slice(0, 3)}`); }
     else if (!/^[A-Z]{5}$/.test(f.cs)) err.push(`${id}: without telephony the callsign must be a registration like OKHUA`);
+    if (!str(f.type, 4) || !/^[A-Z0-9]{2,4}$/.test(f.type)) err.push(`${id}: type must be an ICAO type code`);
+    if (!str(f.accent, 40)) err.push(`${id}: accent must be text of 1-40 characters`);
     const p = PERF[f.perf];
-    if (!p) err.push(`${id}: perf must be jet, prop or light`);
-    else if (!(f.spd >= p.min && f.spd <= p.max)) err.push(`${id}: speed ${f.spd} outside ${p.min}..${p.max} kt for ${f.perf}`);
-    for (const k of ['fl', 'exitFl']) if (!(f[k] >= 30 && f[k] <= 450)) err.push(`${id}: ${k} ${f[k]} not in 30..450`);
-    if (!(f.t >= 0 && f.t <= 1200)) err.push(`${id}: t ${f.t} not in 0..1200 s`);
-    if (!/^1[1-3]\d\.\d{3}$/.test(f.next?.[1] || '')) err.push(`${id}: next frequency must look like 127.125`);
-    if (!VOICES.includes(f.voice)) err.push(`${id}: unknown voice ${f.voice}`);
+    if (!Object.hasOwn(PERF, f.perf)) err.push(`${id}: perf must be jet, prop or light`);
+    else if (!num(f.spd, p.min, p.max)) err.push(`${id}: speed ${f.spd} outside ${p.min}..${p.max} kt for ${f.perf}`);
+    for (const k of ['fl', 'exitFl']) if (!num(f[k], 30, 450)) err.push(`${id}: ${k} must be 30..450`);
+    if (!num(f.t, 0, 1200)) err.push(`${id}: t must be 0..1200 s`);
+    if (!Array.isArray(f.next) || !str(f.next[0], 40) || !/^1[1-3]\d\.\d{3}$/.test(f.next[1])) err.push(`${id}: next must be ["Unit name", "127.125"]`);
+    if (!VOICES.includes(f.voice)) err.push(`${id}: unknown voice`);
   }
   return err;
 }

@@ -1,1 +1,11 @@
-{"type":"module"}
+{
+  "name": "pseudo-pilot",
+  "version": "0.1.0",
+  "description": "Browser ATC radar trainer: push-to-talk, AI pilots, phraseology debrief",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node test/sim.test.mjs && node test/scenarios.test.mjs"
+  }
+}

@@ -6,6 +6,7 @@ const fs = require('fs');
   const b = await chromium.launch({ executablePath: process.env.CHROME || undefined });
   const p = await b.newPage({ acceptDownloads: true });
   p.on('pageerror', e => console.log('PAGEERROR', e.message));
+  p.on('console', m => /Content.Security.Policy|Refused/i.test(m.text()) && console.log('CSP', m.text()));
   p.on('dialog', d => d.accept());
   await p.addInitScript(k => localStorage.setItem('atc.openaiKey', k), process.env.OPENAI_API_KEY);
   await p.goto(process.argv[2] || 'http://localhost:8000/');
@@ -30,11 +31,18 @@ const fs = require('fs');
   await p.setInputFiles('#scnImport', file);
   await p.waitForURL(/[?&]s=c/);
   console.log('after import:', await p.$eval('#scn', s => s.selectedOptions[0].textContent));
-  // a malicious file is rejected
-  fs.writeFileSync('/tmp/atc-evil.json', JSON.stringify({ ...exported, id: 'x', name: '<img src=x onerror=alert(1)>' }));
+  // markup in free text is allowed but must render as text, never run
+  const evil = { ...exported, id: 'evil', name: '<img src=x onerror=window.__xss=1>', brief: 'CAP->KLF <b>bold?</b>' };
+  evil.flights = evil.flights.map((f, i) => i ? f : { ...f, accent: '<svg onload=window.__xss=2>', next: ['<img src=x onerror=window.__xss=3>', f.next[1]] });
+  fs.writeFileSync('/tmp/atc-evil.json', JSON.stringify(evil));
   await p.click('#scnTools');
   await p.setInputFiles('#scnImport', '/tmp/atc-evil.json');
-  await p.waitForTimeout(500);
-  console.log('evil import:', await p.textContent('#genStatus'));
+  await p.waitForURL(/s=evil/);
+  await p.waitForTimeout(1000);
+  console.log('evil import: option =', JSON.stringify(await p.$eval('#scn', s => s.selectedOptions[0].textContent)),
+    '| brief =', JSON.stringify(await p.textContent('#brief')),
+    '| strip has literal <img:', await p.$eval('#strips', s => s.textContent.includes('<img')),
+    '| injected elements:', await p.$$eval('#strips img, #scn img, #brief b', x => x.length),
+    '| __xss =', await p.evaluate(() => window.__xss));
   await b.close();
 })();

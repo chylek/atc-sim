@@ -55,7 +55,7 @@ and an imported file goes through the same checks (markup in text fields is reje
 
 - `sim.js`: 1 s fixed-step kinematics (standard-rate turns, climb/descent rates,
   waypoint LNAV), pilot readbacks, separation checks (5 NM / 1000 ft), exit scoring.
-  Pure JS, tested by `node test/sim.test.mjs`. `test/nlu-live.mjs` checks callsign judging against the real API.
+  Pure JS, tested by `npm test` (`test/sim.test.mjs`, `test/scenarios.test.mjs`). `test/nlu-live.mjs` checks callsign judging against the real API.
 - `speech.js`: OpenAI calls, a Web Audio radio chain (300–3000 Hz band-pass, clipping,
   hiss, squelch tail), push-to-talk recorder.
 - `app.js`: radar canvas, strips, radio queue, debrief.
@@ -94,3 +94,28 @@ transferred to the right frequency. Deductions:
 - −30: each wrong readback not corrected within 60 s
 
 Bonus: +20 for each wrong readback you catch and correct.
+
+## Privacy and costs
+
+- No backend. The game is static files; your key, scores and custom scenarios stay in your browser's localStorage.
+- Push-to-talk audio and the transcripts go to OpenAI (transcription, understanding, TTS) under your own key and
+  OpenAI's terms. A 20-minute session costs a few cents; generating a scenario costs more (a reasoning model, ~1 min).
+- The page ships a Content-Security-Policy that only allows its own scripts and connections to `api.openai.com`.
+  Imported scenarios are untrusted: they are validated structurally and every text field is escaped when shown.
+- Pilot voices are AI-generated (OpenAI TTS); the UI says so.
+
+## Disclaimer
+
+A game for practising radio phraseology, not a certified training device. Sectors, fixes and frequencies are
+fictional; airline designators and telephony come from FAA JO 7340.2P and are used only as call signs.
+The simplified aircraft model (constant speed, no wind, straight-line STCA) is not realistic enough for real
+procedures. Phraseology feedback comes from a language model and can be wrong.
+
+## Credits
+
+Remake of the *aPP – automatic pseudo-pilot* demonstrator from the IT-BLP project (University of West Bohemia,
+2015). The ROSE sector layout follows that demonstrator's radar screen. This code is a new implementation.
+
+## License
+
+MIT, see [LICENSE](LICENSE).

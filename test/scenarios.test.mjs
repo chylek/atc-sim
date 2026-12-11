@@ -15,6 +15,20 @@ for (const s of all) {
 const bad = { ...all[1], flights: [{ ...all[1].flights[0], tel: 'Czech' }, { ...all[1].flights[1], route: ['ERL', 'XXX'] }] };
 const e = validateScenario(bad, TEL);
 assert.ok(e.some(x => x.includes('telephony')) && e.some(x => x.includes('unknown fix XXX')), e.join('; '));
-const evil = { ...all[1], name: '<img src=x onerror=alert(1)>', flights: [{ ...all[1].flights[0], cs: 'DLH<i>' }] };
-assert.ok(validateScenario(evil, TEL).length >= 2, 'markup in imported files is rejected');
-console.log('ok validator rejects wrong telephony, unknown fixes and markup');
+// free text may contain anything (rendering escapes it)...
+assert.deepEqual(validateScenario({ ...all[1], name: 'CAP->KLF <test>', brief: 'Fly CAP->KLF & keep < 5 NM out' }, TEL), []);
+// ...but structure is strict: inherited names, wrong types, junk
+const r1 = all[1], f0 = r1.flights[0];
+for (const [what, s] of [
+  ['inherited fix name', { ...r1, airways: [['CAP', 'toString']] }],
+  ['inherited fix in route', { ...r1, flights: [{ ...f0, route: ['constructor', 'ERL'] }] }],
+  ['non-numeric coordinates', { ...r1, fixes: { ...r1.fixes, ZZZ: ['a', 1] } }],
+  ['markup in callsign', { ...r1, flights: [{ ...f0, cs: 'DLH<i>' }] }],
+  ['airways not an array', { ...r1, airways: 'x' }],
+  ['flight is null', { ...r1, flights: [null] }],
+  ['numeric string speed', { ...r1, flights: [{ ...f0, spd: '280' }] }],
+  ['string radius', { ...r1, radius: '45' }],
+  ['bad id', { ...r1, id: '../x' }],
+  ['not an object', 42],
+]) assert.ok(validateScenario(s, TEL).length > 0, what);
+console.log('ok validator: free text allowed, structure strict (inherited names, types, junk)');

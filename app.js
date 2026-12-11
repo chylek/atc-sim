@@ -9,7 +9,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};
 const q = new URLSearchParams(location.search);
 const loadCustom = () => { try { return JSON.parse(localStorage.getItem('atc.custom') || '[]'); } catch { return []; } };
 const saveCustom = list => localStorage.setItem('atc.custom', JSON.stringify(list));
-const SCENARIOS = [...BUILTIN, ...loadCustom()];
+const SCENARIOS = [...BUILTIN, ...loadCustom().filter(c => !validateScenario(c, TEL).length)]; // skip anything corrupted in storage
 const scenario = SCENARIOS.find(s => s.id === (q.get('s') || localStorage.getItem('atc.scenario'))) || SCENARIOS[0];
 localStorage.setItem('atc.scenario', scenario.id);
 const game = new Game(scenario);
@@ -292,7 +292,9 @@ async function end() {
     <h3>Events</h3><table>${game.penalties.filter(p => !p.text.startsWith('phraseology')).map(p => `<tr><td class="mono">${fmt(p.t)}</td>${pts(p.pts)}<td>${esc(p.text)}</td></tr>`).join('') || '<tr><td>none</td></tr>'}</table>
     <h3>Phraseology (${game.transmissions.length - bad.length}/${game.transmissions.length} transmissions clean, −5 per issue)</h3>
     <table>${bad.map(t => `<tr><td class="mono">${fmt(t.t)}</td><td>“${esc(t.text)}”<br><span style="color:var(--warn)">${t.issues.map(esc).join('<br>')}</span>${t.standard ? `<br><span style="color:var(--acc)">✓ ${esc(t.standard)}</span>` : ''}</td></tr>`).join('') || '<tr><td>no issues</td></tr>'}</table>
-    <p><button onclick="location.reload()">Play again</button> <button onclick="this.closest('dialog').close()">Close</button></p>`;
+    <p><button id="again">Play again</button> <button id="debriefClose">Close</button></p>`;
+  $('#again').onclick = () => location.reload(); // no inline handlers: the CSP forbids them
+  $('#debriefClose').onclick = () => $('#debrief').close();
   $('#debrief').showModal();
 }
 const fmt = t => `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(Math.floor(t % 60)).padStart(2, '0')}`;

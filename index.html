@@ -3,6 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- The OpenAI key lives in localStorage, so lock the page down: own scripts only, network only to OpenAI. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src https://api.openai.com; img-src 'self' data: blob:; media-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:,">
 <title>Pseudo-pilot · ATC radar trainer</title>
 <style>
@@ -68,13 +70,16 @@
     <input id="typed" placeholder="…or type a transmission and press Enter">
     <h2>Flights</h2><div id="strips"></div>
     <h2>Radio log</h2><div id="log"></div>
+    <p style="color:var(--dim);font-size:.75rem">Pilot voices are AI-generated (OpenAI TTS).</p>
   </aside>
 </main>
 
 <dialog id="keyDlg">
   <h3>OpenAI API key</h3>
   <p>Speech recognition, understanding and pilot voices run on your own OpenAI key. It is stored only in this
-    browser (localStorage) and sent only to <code>api.openai.com</code>. A 20-minute session costs roughly a few cents.</p>
+    browser (localStorage) and sent only to <code>api.openai.com</code>. A 20-minute session costs roughly a few cents.
+    Your push-to-talk audio is sent to OpenAI for transcription.</p>
+  <p><b>The pilot voices are AI-generated</b> (OpenAI text-to-speech), not recordings of real people.</p>
   <input id="keyIn" type="password" placeholder="sk-…" autocomplete="off">
   <p><button id="keySave">Save</button> <button id="keyClose">Close</button></p>
 </dialog>
