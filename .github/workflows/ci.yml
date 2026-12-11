@@ -23,9 +23,17 @@ jobs:
         run: npx biome ci .
       - name: Tests (sim, scenarios)
         run: npm test
+      # Only the files the browser needs; tests and tooling stay out of the site. Uploaded here, in a different
+      # job from deploy-pages: same-job upload+deploy intermittently fails with "No artifacts named github-pages"
+      # (actions/deploy-pages#458).
+      - if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        run: mkdir _site && cp -r index.html app.js sim.js speech.js scenarios LICENSE _site/
+      - if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
 
   pages:
-    # Only the files the browser needs; tests and tooling stay out of the site.
     needs: check
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
@@ -39,10 +47,5 @@ jobs:
       group: pages
       cancel-in-progress: false
     steps:
-      - uses: actions/checkout@v7
-      - run: mkdir _site && cp -r index.html app.js sim.js speech.js scenarios LICENSE _site/
-      - uses: actions/upload-pages-artifact@v5
-        with:
-          path: _site
       - id: deployment
         uses: actions/deploy-pages@v5
