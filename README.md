@@ -20,7 +20,7 @@ localStorage and sent only to `api.openai.com`, straight from the browser.
 | step | model |
 |---|---|
 | speech → text | `gpt-transcribe`, prompt-biased with callsigns and fixes |
-| understanding (drives the pilot) | `gpt-5.6-sol`, reasoning off, ~1.5 s, structured output |
+| understanding (drives the pilot) | `gpt-5.4-mini`, reasoning off, ~0.8 s, structured output |
 | phraseology grading for the debrief | `gpt-6.2-sol`, runs in parallel, ~2–3 s |
 | pilot voice | `gpt-4o-mini-tts`, accent per airline |
 
@@ -36,7 +36,7 @@ No mic? Type transmissions into the text box instead.
 - `app.js`: radar canvas, strips, radio queue, debrief.
 - `scenarios/rose1.js`: fixes and flights. Copy it to make new exercises.
 
-Understanding is deliberately lenient: "CSA 24 go down to 150" still gets flown. Each
+Understanding is deliberately lenient: "Skytravel 24 go down to 150" still gets flown. Each
 deviation from ICAO phraseology costs points and appears in the debrief, next to the
 correct phrasing.
 

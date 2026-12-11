@@ -4,13 +4,13 @@ import rose from '../scenarios/rose1.js';
 import { Game, spawn, step, apply, readback, exitResult, loadScenario, normFreq, spokenCs, initialCall, conflictPairs } from '../sim.js';
 
 const sc = loadScenario(rose);
-const f = rose.flights[0]; // CSA024 GPZ CAP KLF FL250 -> exit FL150
+const f = rose.flights[0]; // TVS024 GPZ CAP KLF FL250 -> exit FL150
 
 // spawn 10 NM outside entry fix, pointing at it
 let ac = spawn(f, sc);
 assert.ok(Math.abs(Math.hypot(ac.x, ac.y) - (Math.hypot(-35, 20) + 10)) < 0.01);
-assert.equal(spokenCs(ac), 'CSA Lines zero two four');
-assert.equal(initialCall(ac, sc), 'Rose Radar, CSA Lines zero two four, flight level two five zero');
+assert.equal(spokenCs(ac), 'Skytravel zero two four');
+assert.equal(initialCall(ac, sc), 'Rose Radar, Skytravel zero two four, flight level two five zero');
 
 // LNAV follows the route through CAP to KLF and keeps going
 for (let t = 0; t < 1300; t++) step(ac, 1, sc.fixes);
@@ -20,7 +20,7 @@ assert.ok(Math.hypot(ac.x, ac.y) > 45, 'flew out past KLF');
 // heading + level instruction
 ac = spawn(f, sc);
 assert.equal(readback(ac, [{ kind: 'turn_left', value: '090' }, { kind: 'descend', value: '150' }], sc),
-  'turn left heading zero niner zero, descend flight level one five zero, CSA Lines zero two four');
+  'turn left heading zero niner zero, descend flight level one five zero, Skytravel zero two four');
 const h0 = ac.hdg; // ~120, so a left turn to 090 is the short way; check the forced long way too
 apply(ac, { kind: 'turn_right', value: '090' }, sc);
 step(ac, 1, sc.fixes);
@@ -37,8 +37,8 @@ assert.equal(ac.tgtAlt, 25000);
 assert.equal(apply(ac, { kind: 'descend', value: '18000' }, sc), 'descend flight level one eight zero');
 assert.match(apply(ac, { kind: 'speed', value: '500' }, sc), /^unable/);
 assert.equal(apply(ac, { kind: 'direct', value: 'XYZ' }, sc), 'say again fix');
-assert.equal(readback(ac, [{ kind: 'other', value: 'blah' }], sc), 'Say again, CSA Lines zero two four');
-assert.equal(readback(ac, [{ kind: 'radar_contact', value: '' }], sc), 'CSA Lines zero two four');
+assert.equal(readback(ac, [{ kind: 'other', value: 'blah' }], sc), 'Say again, Skytravel zero two four');
+assert.equal(readback(ac, [{ kind: 'radar_contact', value: '' }], sc), 'Skytravel zero two four');
 
 // direct to a fix in the plan skips earlier fixes
 ac = spawn(f, sc);
@@ -61,13 +61,13 @@ assert.equal(conflictPairs([a, b], sc).length, 1);
 b.alt = 24000;
 assert.equal(conflictPairs([a, b], sc).length, 0);
 
-// whole scenario with no controller: every flight calls, exits unhandled; CSA024/DLH3KM lose separation
+// whole scenario with no controller: every flight calls, exits unhandled; DLH3KM/TVS024 lose separation
 const g = new Game(rose);
 const ev = [];
 while (!g.finished && g.t < 4000) ev.push(...g.tick(1));
 assert.ok(g.finished, 'scenario ends');
 assert.equal(ev.filter(e => e.type === 'call').length, rose.flights.length);
 assert.equal(g.results.length, rose.flights.length);
-assert.ok(g.penalties.some(p => p.text.includes('CSA024/DLH3KM')), 'scripted conflict happens');
+assert.ok(g.penalties.some(p => p.text.includes('DLH3KM/TVS024')), 'scripted conflict happens');
 assert.ok(g.score < 0);
 console.log(`ok — idle run ends at t=${g.t}s, score ${g.score}/${g.maxScore}, conflicts: ${g.penalties.map(p => p.text).join('; ')}`);

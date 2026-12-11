@@ -22,20 +22,22 @@ const clock = () => fmt(game.t);
 // ---------- radio: one pilot transmission at a time, never over the controller ----------
 const queue = [];
 let radioBusy = false;
-function pilotSays(ac, text, delay = 0) {
+let holdUntil = 0; // after a controller transmission, other pilots wait for the addressed one's reply
+function pilotSays(ac, text, urgent = false) {
   const bytes = getKey() ? speak(text, ac.voice, ac.accent).catch(e => (log('sys', 'TTS', e.message), null)) : Promise.resolve(null);
-  // TTS is fetched during the pilot's reaction delay; replies jump ahead of queued initial calls
-  setTimeout(() => { queue[delay ? 'unshift' : 'push']({ ac, text, bytes }); pump(); }, delay);
+  if (urgent) holdUntil = 0;
+  queue[urgent ? 'unshift' : 'push']({ ac, text, bytes }); // replies jump ahead of queued initial calls
+  pump();
 }
 async function pump() {
   if (radioBusy) return;
   radioBusy = true;
   while (queue.length) {
-    while (keying) await new Promise(r => setTimeout(r, 200));
+    while (keying || performance.now() < holdUntil) await new Promise(r => setTimeout(r, 100));
     const { ac, text, bytes } = queue.shift();
+    const b = await bytes; // show the transmission when its audio is ready, not before
     $('#rx').textContent = `◀ ${ac.cs}`; $('#rx').classList.add('live');
     log('', ac.cs, text);
-    const b = await bytes;
     if (b) await playRadio(b).catch(e => log('sys', 'audio', e.message));
     else await new Promise(r => setTimeout(r, 1500));
     $('#rx').textContent = 'Frequency quiet'; $('#rx').classList.remove('live');
@@ -55,6 +57,9 @@ function asrPrompt() {
 }
 
 async function controllerSaid(text) {
+  try { await respond(text); } finally { holdUntil = 0; } // release the frequency even if nobody answers
+}
+async function respond(text) {
   if (!text || over) return;
   log('atc', 'ATC', text);
   const traffic = onFreq().map(a => ({ ...a, spoken: spokenCs(a) }));
@@ -67,7 +72,7 @@ async function controllerSaid(text) {
     .finally(() => { tx.issues.forEach(i => game.penalise(`phraseology: ${i}`, -5)); judging.delete(grading); });
   judging.add(grading);
   const ac = game.acs.find(a => a.cs === res.callsign && !a.handedOff);
-  const reply = (who, line) => pilotSays(who, line, 1500 + Math.random() * 1500);
+  const reply = (who, line) => pilotSays(who, line, true); // no artificial reaction delay: the API round trips are enough
   if (!ac) {
     if (!traffic.length) return;
     game.penalise('unclear callsign, "station calling"', -10);
@@ -93,12 +98,13 @@ async function pttUp() {
   const short = performance.now() - keyT < 400;
   keying = false; pttUi();
   if (!blob || short) return;
+  holdUntil = performance.now() + 6000;
   $('#heard').textContent = 'recognising…';
   try {
     const text = await transcribe(blob, asrPrompt());
     $('#heard').textContent = text || '(nothing heard)';
     controllerSaid(text);
-  } catch (e) { $('#heard').textContent = '–'; log('sys', 'ASR', e.message); }
+  } catch (e) { holdUntil = 0; $('#heard').textContent = '–'; log('sys', 'ASR', e.message); }
 }
 const pttUi = () => { $('#ptt').classList.remove('rec'); $('#ptt').textContent = '🎙 Hold to talk (SPACE)'; };
 const typing = () => document.activeElement?.tagName === 'INPUT';
@@ -110,6 +116,7 @@ $('#typed').addEventListener('keydown', e => {
   if (e.key !== 'Enter') return;
   if (!getKey()) return $('#keyDlg').showModal();
   audio().resume();
+  holdUntil = performance.now() + 6000;
   controllerSaid(e.target.value.trim()); e.target.value = '';
 });
 

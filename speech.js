@@ -3,9 +3,10 @@
 // ponytail: OpenAI only; Azure/ElevenLabs would be two more transcribe()/speak() variants.
 
 const API = 'https://api.openai.com/v1';
-// Picked 2026-12-11. nlu must be fast (the pilot waits on it); judge only grades phraseology for the debrief,
+// Picked 2026-12-11. nlu must be fast (the pilot waits on it: 5.4-mini ~0.8 s vs 5.6-sol ~1.7 s, same instructions);
+// judge only grades phraseology for the debrief (its notes replace nlu's),
 // runs in parallel and may be slower (gpt-6.x has no reasoning 'none', ~2-3 s at 'low').
-export const MODELS = { asr: 'gpt-transcribe', nlu: 'gpt-5.6-sol', judge: 'gpt-6.2-sol', tts: 'gpt-4o-mini-tts' };
+export const MODELS = { asr: 'gpt-transcribe', nlu: 'gpt-5.4-mini', judge: 'gpt-6.2-sol', tts: 'gpt-4o-mini-tts' };
 const EFFORT = { 'gpt-6.2-sol': 'low' };
 export const getKey = () => localStorage.getItem('atc.openaiKey') || '';
 export const setKey = k => localStorage.setItem('atc.openaiKey', k.trim());
@@ -68,14 +69,14 @@ The trainee is the radar controller. You get the speech-recognition transcript o
    frequency without "decimal" when spoken; several aircraft in one transmission; chatty or vague wording;
    telephony designator other than the one in the traffic list (e.g. "DLH" or "Delta Lima Hotel" for "Lufthansa");
    airline call signs (designator + flight number) have no abbreviated form, so dropping the designator counts,
-   but an omitted leading zero ("CSA two four" for CSA024) does not. Do NOT report capitalisation, punctuation or whether numbers
+   but an omitted leading zero ("Skytravel two four" for TVS024) does not. Do NOT report capitalisation, punctuation or whether numbers
    are written as digits (that is transcription formatting), nor single filler words. Empty list if correct.
 4. standard: the same message in correct ICAO phraseology, numbers as plain words (zero one two three four five six seven eight niner, "decimal").`;
 
 export async function understand(text, traffic, sc, model = MODELS.nlu) {
   const ctx = `Sector: ${sc.station}, ${sc.freq}. Fixes: ${Object.keys(sc.fixes).join(', ')}.
 Traffic on frequency:
-${traffic.map(a => `- ${a.cs} (telephony "${a.spoken}"${a.telShort ? `; the local shortening "${a.telShort} ${a.spoken.split(' ').slice(a.tel.split(' ').length).join(' ')}" is also correct, never flag it` : ''}), ${a.type}, FL${Math.round(a.alt / 100)}${a.tgtAlt !== a.alt ? ` cleared FL${a.tgtAlt / 100}` : ''}, heading ${Math.round(a.hdg)}, ${Math.round(a.spd)} kt, route ${a.route.join(' ')}; next sector ${a.next.join(' ')}`).join('\n')}
+${traffic.map(a => `- ${a.cs} (telephony "${a.spoken}"), ${a.type}, FL${Math.round(a.alt / 100)}${a.tgtAlt !== a.alt ? ` cleared FL${a.tgtAlt / 100}` : ''}, heading ${Math.round(a.hdg)}, ${Math.round(a.spd)} kt, route ${a.route.join(' ')}; next sector ${a.next.join(' ')}`).join('\n')}
 
 Transcript: "${text}"`;
   const r = await post('/chat/completions', {
@@ -88,8 +89,8 @@ Transcript: "${text}"`;
 
 export async function speak(text, voice, accent) {
   const r = await post('/audio/speech', {
-    model: MODELS.tts, voice, input: text, response_format: 'mp3',
-    instructions: `Airline pilot answering air traffic control on a VHF radio. ${accent} accent in English. Routine, quick, calm, clipped, slightly bored; no pauses between phrases.`,
+    model: MODELS.tts, voice, input: text, response_format: 'mp3', speed: 1.3, // ~30% shorter than the default pace
+    instructions: `Busy airline pilot reading back an ATC clearance on VHF radio. ${accent} accent in English. Speak FAST, like a routine readback you have said a thousand times: rapid, flat, words run together, no pauses, no careful enunciation.`,
   });
   return r.arrayBuffer();
 }
@@ -118,7 +119,12 @@ const radioChain = (c, src) => {
 export async function playRadio(bytes, level = 0.06) {
   const c = audio();
   const buf = await c.decodeAudioData(bytes);
-  const t0 = c.currentTime + 0.05, t1 = t0 + 0.12 + buf.duration;
+  // TTS ends with ~0.4 s of silence: cut it so the squelch tail follows the last word
+  const d = buf.getChannelData(0);
+  let last = d.length - 1;
+  while (last > 0 && Math.abs(d[last]) < 0.02) last--;
+  const dur = Math.min(buf.duration, last / buf.sampleRate + 0.08);
+  const t0 = c.currentTime + 0.05, t1 = t0 + 0.12 + dur;
   const voice = new AudioBufferSourceNode(c, { buffer: buf });
   radioChain(c, voice).connect(new GainNode(c, { gain: 0.7 })).connect(c.destination);
   const hiss = new AudioBufferSourceNode(c, { buffer: noise(c), loop: true });
@@ -127,7 +133,7 @@ export async function playRadio(bytes, level = 0.06) {
   g.gain.setValueAtTime(0.25, t0); g.gain.setValueAtTime(level, t0 + 0.04); // key-up click
   g.gain.setValueAtTime(0.3, t1); g.gain.setValueAtTime(0, t1 + 0.15); // squelch tail
   hiss.start(t0); hiss.stop(t1 + 0.2);
-  voice.start(t0 + 0.12);
+  voice.start(t0 + 0.12, 0, dur);
   await new Promise(res => { hiss.onended = res; });
 }
 
