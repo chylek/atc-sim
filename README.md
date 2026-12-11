@@ -45,6 +45,7 @@ Pick one from the header (`?s=<id>` in the URL also works).
 | `rose1` | medium | star of airways through CAP, two set-up conflicts over the hub                                             |
 | `luna2` | medium | grid of four airways, conflicts at three different crossings plus an overtake                              |
 | `tera3` | hard   | arrival funnel: descend early, space everyone ≥5 NM at one exit fix, a departure climbing against the flow |
+| `teraapp` | hard | **approach control**: vector arrivals onto the runway 24 ILS (feet on QNH below 5000 ft), cleared ILS, tower transfer; departures on a SID; 3 NM separation |
 
 A scenario is one JS file in `scenarios/` (fixes, airways, flights) listed in `scenarios/index.js`.
 `node test/scenarios.test.mjs` checks fixes, telephony (against `scenarios/telephony.js`, taken from FAA
@@ -96,6 +97,12 @@ correct phrasing.
 - **Emergencies**: MAYDAY decompression (emergency descent to FL100, squawk 7700), MAYDAY engine failure
   (drift-down), PAN PAN medical (priority direct), radio failure (7600, no replies). "Roger MAYDAY" within
   30 s earns 20; unacknowledged after a minute costs 20; exit rules are waived for the aircraft concerned.
+
+- **Approach scenarios** (`kind: 'approach'`, airport + runways): arrivals hold at their IAF until vectored,
+  "cleared ILS approach runway 24" arms the localizer (captured within 1 NM at ≤70° intercept), the glideslope
+  is captured from below, too high at 4 NM means a go-around (−50); landing without a tower transfer −50;
+  7 minutes in the hold and they divert (−100). Departures start airborne off the runway climbing to a stop
+  altitude. Everyone keeps 250 kt below FL100. The scenario generator does not produce approach scenarios yet.
 
 Pilots mishear about 15 % of level/heading/speed instructions. They read back the wrong value and fly
 it. `?errors=0.5` in the URL sets the rate.
