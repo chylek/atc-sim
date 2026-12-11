@@ -2,7 +2,7 @@
 import BUILTIN from './scenarios/index.js';
 import TEL from './scenarios/telephony.js';
 import { Game, initialCall, spokenCs, spell, vs, dist, brg, mismatches, validateScenario, playthrough } from './sim.js';
-import { MODELS, transcribe, understand, speak, playRadio, audio, micStart, micStop, getKey, setKey, generateScenario } from './speech.js';
+import { MODELS, transcribe, understand, speak, playRadio, audio, micStart, micStop, getKey, setKey, forgetKey, keyRemembered, generateScenario } from './speech.js';
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`); // scenario files and transcripts are untrusted
@@ -97,7 +97,7 @@ async function respond(text) {
 // ---------- push to talk ----------
 async function pttDown() {
   if (keying || over) return;
-  if (!getKey()) return $('#keyDlg').showModal();
+  if (!getKey()) return openKeyDlg();
   keying = true; keyT = performance.now();
   $('#ptt').classList.add('rec'); $('#ptt').textContent = '● Transmitting…';
   audio().resume();
@@ -125,7 +125,7 @@ $('#ptt').addEventListener('pointerdown', e => { e.preventDefault(); pttDown(); 
 ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => $('#ptt').addEventListener(ev, pttUp));
 $('#typed').addEventListener('keydown', e => {
   if (e.key !== 'Enter') return;
-  if (!getKey()) return $('#keyDlg').showModal();
+  if (!getKey()) return openKeyDlg();
   audio().resume();
   holdUntil = performance.now() + 6000;
   controllerSaid(e.target.value.trim()); e.target.value = '';
@@ -150,7 +150,7 @@ function run(on) {
   if (on) timer = setInterval(tick, 1000 / speed);
   $('#start').textContent = on ? 'Pause' : (game.t ? 'Resume' : 'Start');
 }
-$('#start').onclick = () => { if (over) return; if (!getKey()) $('#keyDlg').showModal(); audio().resume(); run(!timer); };
+$('#start').onclick = () => { if (over) return; if (!getKey()) openKeyDlg(); audio().resume(); run(!timer); };
 document.querySelectorAll('[data-speed]').forEach(b => b.onclick = () => {
   speed = +b.dataset.speed;
   document.querySelectorAll('[data-speed]').forEach(x => x.classList.toggle('on', x === b));
@@ -312,7 +312,7 @@ function check(s) {
 $('#scnTools').onclick = () => { $('#scnDelete').disabled = !scenario.custom; $('#scnDlg').showModal(); };
 $('#scnClose').onclick = () => $('#scnDlg').close();
 $('#genGo').onclick = async () => {
-  if (!getKey()) return $('#keyDlg').showModal();
+  if (!getKey()) return openKeyDlg();
   const req = $('#genReq').value.trim(), level = $('#genLevel').value;
   $('#genGo').disabled = true;
   let feedback = '';
@@ -360,7 +360,10 @@ $('#scnDelete').onclick = () => {
 };
 
 // ---------- settings ----------
-$('#settings').onclick = () => { $('#keyIn').value = getKey(); $('#keyDlg').showModal(); };
-$('#keySave').onclick = () => { setKey($('#keyIn').value); $('#keyDlg').close(); };
+function openKeyDlg() { keyUi(); $('#keyDlg').showModal(); }
+const keyUi = () => { $('#keyIn').value = getKey(); $('#keyRemember').checked = keyRemembered(); $('#keyState').textContent = !getKey() ? 'No key set.' : keyRemembered() ? 'Key saved on this device.' : 'Key kept until this tab closes.'; };
+$('#settings').onclick = () => openKeyDlg();
+$('#keySave').onclick = () => { setKey($('#keyIn').value, $('#keyRemember').checked); $('#keyDlg').close(); };
+$('#keyForget').onclick = () => { forgetKey(); keyUi(); };
 $('#keyClose').onclick = () => $('#keyDlg').close();
 strips();

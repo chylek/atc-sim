@@ -14,8 +14,13 @@ Static files only, no backend. Mic access needs `localhost` or HTTPS:
 
     python3 -m http.server 8000   # then open http://localhost:8000
 
-Click **API key** and paste an OpenAI key (bring your own key). The key is stored in
-localStorage and sent only to `api.openai.com`, straight from the browser.
+Click **API key** and paste an OpenAI key (bring your own key). It goes only to `api.openai.com`, straight
+from the browser. By default it lives in sessionStorage (gone when the tab closes); tick *Remember on this
+device* to keep it in localStorage. **Forget key** clears both.
+
+Use a dedicated key: a separate OpenAI project with a low monthly budget and a *restricted* key (audio + chat
+completions). Script running on the page (an XSS bug, a malicious fork you are playing on, a browser extension)
+could read the key wherever it is stored; the budget caps the damage and the key can be revoked.
 
 | step | model |
 |---|---|
@@ -97,7 +102,8 @@ Bonus: +20 for each wrong readback you catch and correct.
 
 ## Privacy and costs
 
-- No backend. The game is static files; your key, scores and custom scenarios stay in your browser's localStorage.
+- No backend. The game is static files; scores and custom scenarios stay in your browser's localStorage, the key
+  in sessionStorage (or localStorage if you ask it to remember).
 - Push-to-talk audio and the transcripts go to OpenAI (transcription, understanding, TTS) under your own key and
   OpenAI's terms. A 20-minute session costs a few cents; generating a scenario costs more (a reasoning model, ~1 min).
 - The page ships a Content-Security-Policy that only allows its own scripts and connections to `api.openai.com`.

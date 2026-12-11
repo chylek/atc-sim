@@ -8,8 +8,12 @@ const API = 'https://api.openai.com/v1';
 // runs in parallel and may be slower (gpt-6.x has no reasoning 'none', ~2-3 s at 'low').
 export const MODELS = { asr: 'gpt-transcribe', nlu: 'gpt-5.4-mini', judge: 'gpt-6.2-sol', tts: 'gpt-4o-mini-tts' };
 const EFFORT = { 'gpt-6.2-sol': 'low' };
-export const getKey = () => localStorage.getItem('atc.openaiKey') || '';
-export const setKey = k => localStorage.setItem('atc.openaiKey', k.trim());
+// Session-only by default (gone when the tab closes); localStorage only if the user ticks "remember".
+const KEY = 'atc.openaiKey';
+export const getKey = () => globalThis.sessionStorage?.getItem(KEY) || localStorage.getItem(KEY) || '';
+export const keyRemembered = () => !!localStorage.getItem(KEY);
+export const forgetKey = () => { globalThis.sessionStorage?.removeItem(KEY); localStorage.removeItem(KEY); };
+export const setKey = (k, remember) => { forgetKey(); if (k.trim()) (remember ? localStorage : sessionStorage).setItem(KEY, k.trim()); };
 
 async function post(path, body) {
   const r = await fetch(API + path, {

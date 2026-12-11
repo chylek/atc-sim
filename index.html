@@ -76,12 +76,19 @@
 
 <dialog id="keyDlg">
   <h3>OpenAI API key</h3>
-  <p>Speech recognition, understanding and pilot voices run on your own OpenAI key. It is stored only in this
-    browser (localStorage) and sent only to <code>api.openai.com</code>. A 20-minute session costs roughly a few cents.
-    Your push-to-talk audio is sent to OpenAI for transcription.</p>
+  <p>Speech recognition, understanding and pilot voices run on your own OpenAI key. It is sent only to
+    <code>api.openai.com</code>. A 20-minute session costs a few cents. Your push-to-talk audio goes to OpenAI
+    for transcription.</p>
+  <p><b>Use a dedicated key with a spending cap:</b> create a separate OpenAI project for this game, set a low
+    monthly budget (e.g. $5) and make the key <i>restricted</i> (needs audio and chat completions). Anyone who can
+    run script on this page, or a malicious browser extension, could read the key; the cap limits the damage,
+    and you can revoke the key any time.</p>
   <p><b>The pilot voices are AI-generated</b> (OpenAI text-to-speech), not recordings of real people.</p>
   <input id="keyIn" type="password" placeholder="sk-…" autocomplete="off">
-  <p><button id="keySave">Save</button> <button id="keyClose">Close</button></p>
+  <p><label><input id="keyRemember" type="checkbox" style="width:auto"> Remember on this device</label>
+    (otherwise the key is forgotten when you close the tab)</p>
+  <p class="mono" id="keyState" style="color:var(--dim)"></p>
+  <p><button id="keySave">Save</button> <button id="keyForget">Forget key</button> <button id="keyClose">Close</button></p>
 </dialog>
 
 <dialog id="scnDlg">
