@@ -9,8 +9,8 @@ const f = rose.flights[0]; // CSA024 GPZ CAP KLF FL250 -> exit FL150
 // spawn 10 NM outside entry fix, pointing at it
 let ac = spawn(f, sc);
 assert.ok(Math.abs(Math.hypot(ac.x, ac.y) - (Math.hypot(-35, 20) + 10)) < 0.01);
-assert.equal(spokenCs(ac), 'Czech zero two four');
-assert.equal(initialCall(ac, sc), 'Rose Radar, Czech zero two four, flight level two five zero');
+assert.equal(spokenCs(ac), 'CSA zero two four');
+assert.equal(initialCall(ac, sc), 'Rose Radar, CSA zero two four, flight level two five zero');
 
 // LNAV follows the route through CAP to KLF and keeps going
 for (let t = 0; t < 1300; t++) step(ac, 1, sc.fixes);
@@ -20,7 +20,7 @@ assert.ok(Math.hypot(ac.x, ac.y) > 45, 'flew out past KLF');
 // heading + level instruction
 ac = spawn(f, sc);
 assert.equal(readback(ac, [{ kind: 'turn_left', value: '090' }, { kind: 'descend', value: '150' }], sc),
-  'turn left heading zero niner zero, descend flight level one five zero, Czech zero two four');
+  'turn left heading zero niner zero, descend flight level one five zero, CSA zero two four');
 const h0 = ac.hdg; // ~120, so a left turn to 090 is the short way; check the forced long way too
 apply(ac, { kind: 'turn_right', value: '090' }, sc);
 step(ac, 1, sc.fixes);
@@ -37,8 +37,8 @@ assert.equal(ac.tgtAlt, 25000);
 assert.equal(apply(ac, { kind: 'descend', value: '18000' }, sc), 'descend flight level one eight zero');
 assert.match(apply(ac, { kind: 'speed', value: '500' }, sc), /^unable/);
 assert.equal(apply(ac, { kind: 'direct', value: 'XYZ' }, sc), 'say again fix');
-assert.equal(readback(ac, [{ kind: 'other', value: 'blah' }], sc), 'Say again, Czech zero two four');
-assert.equal(readback(ac, [{ kind: 'radar_contact', value: '' }], sc), 'Czech zero two four');
+assert.equal(readback(ac, [{ kind: 'other', value: 'blah' }], sc), 'Say again, CSA zero two four');
+assert.equal(readback(ac, [{ kind: 'radar_contact', value: '' }], sc), 'CSA zero two four');
 
 // direct to a fix in the plan skips earlier fixes
 ac = spawn(f, sc);

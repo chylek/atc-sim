@@ -66,7 +66,9 @@ The trainee is the radar controller. You get the speech-recognition transcript o
    telephony separately); "go up/come down" instead of climb/descend; level without
    "flight level"; "to" before a level (to/two ambiguity); climb used for a descent; heading without "heading";
    frequency without "decimal" when spoken; several aircraft in one transmission; chatty or vague wording;
-   telephony wrong (e.g. "CSA" instead of "Czech"). Do NOT report capitalisation, punctuation or whether numbers
+   telephony designator other than the one in the traffic list (e.g. "DLH" or "Delta Lima Hotel" for "Lufthansa");
+   airline call signs (designator + flight number) have no abbreviated form, so dropping the designator counts,
+   but an omitted leading zero ("CSA two four" for CSA024) does not. Do NOT report capitalisation, punctuation or whether numbers
    are written as digits (that is transcription formatting), nor single filler words. Empty list if correct.
 4. standard: the same message in correct ICAO phraseology, numbers as plain words (zero one two three four five six seven eight niner, "decimal").`;
 
