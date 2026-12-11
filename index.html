@@ -47,6 +47,7 @@
 <header>
   <h1>Pseudo-pilot</h1>
   <select id="scn" class="mono" title="Scenario (starts a new game)"></select>
+  <button id="scnTools" title="Generate, import, export scenarios">Scenarios…</button>
   <button id="start">Start</button>
   <span><button data-speed="1" class="on">×1</button><button data-speed="2">×2</button><button data-speed="4">×4</button></span>
   <button id="end">End</button>
@@ -76,6 +77,22 @@
     browser (localStorage) and sent only to <code>api.openai.com</code>. A 20-minute session costs roughly a few cents.</p>
   <input id="keyIn" type="password" placeholder="sk-…" autocomplete="off">
   <p><button id="keySave">Save</button> <button id="keyClose">Close</button></p>
+</dialog>
+
+<dialog id="scnDlg">
+  <h3>Generate a scenario</h3>
+  <p>Describe what you want to practise; the model designs the sector and traffic (takes about a minute, uses your key).
+    The game checks it (fixes, airline callsigns, that it plays through) and keeps it in this browser.</p>
+  <textarea id="genReq" rows="3" style="width:100%;background:#0b0f14;color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:.4rem;font:inherit"
+    placeholder="e.g. head-on traffic on one airway, lots of level changes, one slow turboprop"></textarea>
+  <p><select id="genLevel"><option>intro</option><option selected>medium</option><option>hard</option></select>
+    <button id="genGo">Generate</button></p>
+  <p id="genStatus" class="mono" style="white-space:pre-wrap"></p>
+  <h3>Import / export</h3>
+  <p><button id="scnExport">Export current as JSON</button> <button id="scnImportBtn">Import JSON…</button>
+    <input id="scnImport" type="file" accept=".json,application/json" hidden>
+    <button id="scnDelete">Delete current</button></p>
+  <p><button id="scnClose">Close</button></p>
 </dialog>
 
 <dialog id="debrief"></dialog>

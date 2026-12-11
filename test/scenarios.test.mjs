@@ -1,24 +1,20 @@
-// node test/scenarios.test.mjs — every scenario is consistent and plays through when left alone.
+// node test/scenarios.test.mjs — every built-in scenario is valid and plays through when left alone.
 import assert from 'node:assert/strict';
 import all from '../scenarios/index.js';
 import TEL from '../scenarios/telephony.js';
-import { Game } from '../sim.js';
+import { validateScenario, playthrough } from '../sim.js';
 
 assert.equal(new Set(all.map(s => s.id)).size, all.length, 'unique ids');
 for (const s of all) {
-  for (const k of ['id', 'name', 'level', 'brief', 'station', 'freq', 'radius', 'fixes', 'airways', 'flights']) assert.ok(s[k] != null, `${s.id}: ${k}`);
-  for (const chain of s.airways) for (const f of chain) assert.ok(s.fixes[f], `${s.id}: airway fix ${f}`);
-  assert.equal(new Set(s.flights.map(f => f.cs)).size, s.flights.length, `${s.id}: unique callsigns`);
-  for (const f of s.flights) {
-    for (const fx of f.route) assert.ok(s.fixes[fx], `${s.id} ${f.cs}: fix ${fx}`);
-    if (f.tel) assert.equal(f.tel.toUpperCase(), TEL[f.cs.slice(0, 3)], `${s.id} ${f.cs}: telephony per FAA JO 7340.2P`);
-    else assert.match(f.cs, /^[A-Z]{2}[A-Z]{3}$/, `${s.id} ${f.cs}: no telephony means a registration`);
-    assert.ok(['jet', 'prop', 'light'].includes(f.perf), `${s.id} ${f.cs}: perf`);
-  }
-  const g = new Game(s);
-  let conflicts = 0;
-  while (!g.finished && g.t < 2400) conflicts += g.tick(1).filter(e => e.type === 'conflict').length;
-  assert.ok(g.finished, `${s.id}: finishes within 40 min`);
-  assert.equal(g.results.length, s.flights.length, `${s.id}: every flight exits`);
-  console.log(`ok ${s.id}: ${s.flights.length} flights, ${(g.t / 60).toFixed(1)} min idle, ${conflicts} conflicts if left alone`);
+  assert.deepEqual(validateScenario(s, TEL), [], s.id);
+  const r = playthrough(s);
+  assert.ok(r.finished && r.exited === s.flights.length, `${s.id}: plays through`);
+  console.log(`ok ${s.id}: ${s.flights.length} flights, ${r.minutes} min idle, ${r.conflicts} conflicts if left alone`);
 }
+// the validator catches the classic mistakes
+const bad = { ...all[1], flights: [{ ...all[1].flights[0], tel: 'Czech' }, { ...all[1].flights[1], route: ['ERL', 'XXX'] }] };
+const e = validateScenario(bad, TEL);
+assert.ok(e.some(x => x.includes('telephony')) && e.some(x => x.includes('unknown fix XXX')), e.join('; '));
+const evil = { ...all[1], name: '<img src=x onerror=alert(1)>', flights: [{ ...all[1].flights[0], cs: 'DLH<i>' }] };
+assert.ok(validateScenario(evil, TEL).length >= 2, 'markup in imported files is rejected');
+console.log('ok validator rejects wrong telephony, unknown fixes and markup');

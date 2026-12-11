@@ -156,3 +156,69 @@ export function micStop() {
     rec.stop();
   });
 }
+
+// ---------- scenario generator ----------
+// The model designs geometry and traffic; telephony is filled from the FAA table, never trusted from the model.
+const GEN_MODEL = 'gpt-6.2-sol';
+const GEN_SCHEMA = {
+  type: 'object', additionalProperties: false,
+  required: ['name', 'station', 'freq', 'radius', 'brief', 'fixes', 'airways', 'flights'],
+  properties: {
+    name: { type: 'string', description: 'e.g. "VEGA 5": a 4-letter word and a digit' },
+    station: { type: 'string', description: 'e.g. "Vega Radar"' },
+    freq: { type: 'string', description: 'e.g. "128.475"' },
+    radius: { type: 'integer' },
+    brief: { type: 'string', description: '2-3 sentences for the trainee: what happens and what to watch' },
+    fixes: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['name', 'x', 'y'],
+      properties: { name: { type: 'string' }, x: { type: 'number' }, y: { type: 'number' } } } },
+    airways: { type: 'array', items: { type: 'array', items: { type: 'string' } } },
+    flights: { type: 'array', items: { type: 'object', additionalProperties: false,
+      required: ['t', 'cs', 'type', 'perf', 'route', 'fl', 'spd', 'exitFl', 'next_unit', 'next_freq', 'voice', 'accent'],
+      properties: {
+        t: { type: 'integer' }, cs: { type: 'string' }, type: { type: 'string' },
+        perf: { type: 'string', enum: ['jet', 'prop', 'light'] }, route: { type: 'array', items: { type: 'string' } },
+        fl: { type: 'integer' }, spd: { type: 'integer' }, exitFl: { type: 'integer' },
+        next_unit: { type: 'string' }, next_freq: { type: 'string' },
+        voice: { type: 'string', enum: ['alloy', 'ash', 'ballad', 'coral', 'echo', 'fable', 'onyx', 'nova', 'sage', 'shimmer', 'verse'] },
+        accent: { type: 'string' },
+      } } },
+  },
+};
+
+const genSystem = tel => `You design exercises for a radar air traffic control trainer (English ICAO phraseology).
+Geometry: a circular sector of radius R NM (30-50) centred on (0,0); x east, y north, in NM. Fix names: exactly
+3 capital letters, fictional, unique. Entry and exit fixes lie 0-10 NM inside the boundary; inner fixes anywhere.
+airways = chains of fix names drawn on the scope (every route leg should lie on one).
+Simulation: each flight appears at second t, 10 NM outside its FIRST fix on the line from the centre through that
+fix, and flies its route at constant speed (kt; NM per second = kt/3600), constant level, standard-rate turns.
+After the last fix it continues outbound and leaves. Nobody acts unless the trainee does.
+Loss of separation = under 5 NM and under 1000 ft. To set up a conflict, make two flights at the same level reach the
+same point within ~30 s: time to a point = t + (10 NM + route distance to the point) / (kt/3600). Overtakes: same
+route and level, faster one behind. Give exit levels (exitFl) that differ from entry levels (fl) for some flights so
+the trainee must climb/descend through other traffic. Keep every t <= 600 and routes 60-110 NM so a run lasts
+about 20-25 minutes. Levels in flight levels (e.g. 250). perf: jet (160-340 kt, airliners), prop (120-260 kt,
+turboprops), light (70-130 kt, e.g. C172, fly FL045-FL095). Realistic ICAO aircraft type codes.
+Callsigns: airline = designator + 1-4 characters (digits, optionally ending in 1-2 letters), e.g. DLH3KM, TVS024.
+Use ONLY these designators: ${Object.entries(tel).map(([k, v]) => `${k} (${v})`).join(', ')}.
+Light aircraft: a 5-letter registration like OKHUA (no designator). next_unit/next_freq: the adjacent unit
+the flight is handed to (e.g. "Prague Radar", "127.125"). accent: matching the airline's country.
+intro = 2-3 flights, no conflicts; medium = 5-7 flights, 2-3 conflicts; hard = 7-9 flights, 3-5 conflicts or a tight merge.`;
+
+const telCase = t => !t ? '' : t.length <= 3 ? t : t[0] + t.slice(1).toLowerCase(); // KLM stays spelled, SPEEDBIRD -> Speedbird
+
+export async function generateScenario(request, level, tel, feedback = '') {
+  const r = await post('/chat/completions', {
+    model: GEN_MODEL, reasoning_effort: 'medium',
+    messages: [{ role: 'system', content: genSystem(tel) },
+      { role: 'user', content: `Difficulty: ${level}. Trainee wants: ${request || 'anything interesting'}${feedback ? `\n\nYour previous attempt had problems, fix them and return the whole scenario again:\n${feedback}` : ''}` }],
+    response_format: { type: 'json_schema', json_schema: { name: 'scenario', strict: true, schema: GEN_SCHEMA } },
+  });
+  const g = JSON.parse((await r.json()).choices[0].message.content);
+  return {
+    id: `c${Date.now().toString(36)}`, name: g.name, level, brief: g.brief, station: g.station, freq: g.freq, radius: g.radius,
+    fixes: Object.fromEntries(g.fixes.map(f => [f.name.toUpperCase(), [Math.round(f.x * 10) / 10, Math.round(f.y * 10) / 10]])),
+    airways: g.airways,
+    flights: g.flights.map(({ next_unit, next_freq, ...f }) => ({ ...f, cs: f.cs.toUpperCase(), tel: telCase(tel[f.cs.slice(0, 3).toUpperCase()]), next: [next_unit, next_freq] })),
+    custom: true, request,
+  };
+}

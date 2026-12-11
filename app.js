@@ -1,10 +1,15 @@
 // UI glue: radar scope, strips, push-to-talk, radio queue, debrief.
-import SCENARIOS from './scenarios/index.js';
-import { Game, initialCall, spokenCs, spell, vs, dist, brg, mismatches } from './sim.js';
-import { MODELS, transcribe, understand, speak, playRadio, audio, micStart, micStop, getKey, setKey } from './speech.js';
+import BUILTIN from './scenarios/index.js';
+import TEL from './scenarios/telephony.js';
+import { Game, initialCall, spokenCs, spell, vs, dist, brg, mismatches, validateScenario, playthrough } from './sim.js';
+import { MODELS, transcribe, understand, speak, playRadio, audio, micStart, micStop, getKey, setKey, generateScenario } from './speech.js';
 
 const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`); // scenario files and transcripts are untrusted
 const q = new URLSearchParams(location.search);
+const loadCustom = () => { try { return JSON.parse(localStorage.getItem('atc.custom') || '[]'); } catch { return []; } };
+const saveCustom = list => localStorage.setItem('atc.custom', JSON.stringify(list));
+const SCENARIOS = [...BUILTIN, ...loadCustom()];
 const scenario = SCENARIOS.find(s => s.id === (q.get('s') || localStorage.getItem('atc.scenario'))) || SCENARIOS[0];
 localStorage.setItem('atc.scenario', scenario.id);
 const game = new Game(scenario);
@@ -12,7 +17,7 @@ const sc = game.sc;
 if (q.has('errors')) game.errRate = +q.get('errors'); // ?errors=0.5: share of misheard instructions (default 0.15)
 let speed = 1, timer = null, over = false, keying = false, keyT = 0;
 
-$('#scn').innerHTML = SCENARIOS.map(s => `<option value="${s.id}" ${s === scenario ? 'selected' : ''}>${s.name} · ${s.level}</option>`).join('');
+$('#scn').innerHTML = SCENARIOS.map(s => `<option value="${esc(s.id)}" ${s === scenario ? 'selected' : ''}>${s.custom ? '★ ' : ''}${esc(s.name)} · ${esc(s.level)}</option>`).join('');
 $('#scn').onchange = e => { q.set('s', e.target.value); location.search = q; }; // fresh game for the new scenario
 $('#brief').textContent = sc.brief;
 
@@ -20,7 +25,7 @@ $('#brief').textContent = sc.brief;
 function log(cls, who, text) {
   const d = document.createElement('div');
   d.className = cls;
-  d.innerHTML = `<span class="mono">${clock()}</span> <b>${who}</b> ${text}`;
+  d.innerHTML = `<span class="mono">${clock()}</span> <b>${esc(who)}</b> ${esc(text)}`;
   $('#log').prepend(d);
 }
 const clock = () => fmt(game.t);
@@ -162,8 +167,8 @@ function strips() {
     const st = r ? `${r.pts} pts` : !a ? `in ${Math.max(0, Math.round(f.t - game.t))} s` : a.handedOff ? 'transferred' : a.called ? 'on frequency' : 'inbound';
     const conflict = a && [...game.conflicts].some(k => k.split('/').includes(f.cs));
     return `<div class="strip ${r ? 'gone' : a?.called ? 'active' : ''} ${conflict ? 'conflict' : ''}">
-      <span><b>${f.cs}</b> ${f.type} · ${f.route.join(' ')}</span><span class="mono">FL${String(f.fl).padStart(3, '0')}→<b>${String(f.exitFl).padStart(3, '0')}</b></span>
-      <span style="color:var(--dim)">${f.next[0]} ${f.next[1]}</span><span>${st}</span></div>`;
+      <span><b>${esc(f.cs)}</b> ${esc(f.type)} · ${esc(f.route.join(' '))}</span><span class="mono">FL${String(f.fl).padStart(3, '0')}→<b>${String(f.exitFl).padStart(3, '0')}</b></span>
+      <span style="color:var(--dim)">${esc(f.next[0])} ${esc(f.next[1])}</span><span>${st}</span></div>`;
   }).join('');
 }
 
@@ -280,17 +285,77 @@ async function end() {
   const pts = p => `<td class="${p < 0 ? 'pts-neg' : 'pts-pos'} mono">${p > 0 ? '+' : ''}${p}</td>`;
   const bad = game.transmissions.filter(t => t.issues.length);
   $('#debrief').innerHTML = `
-    <h2>Debrief — ${sc.name}</h2>
+    <h2>Debrief — ${esc(sc.name)}</h2>
     <div class="big">${sc0} <span style="font-size:1rem;color:var(--dim)">/ ${max} · ${pct}% · best ${best}</span> ${stars}</div>
-    <h3>Flights</h3><table>${game.results.map(r => `<tr><td><b>${r.cs}</b></td>${pts(r.pts)}<td>${r.items.map(i => `${i[0]} (${i[1]})`).join('<br>') || 'clean hand-off at the right level'}</td></tr>`).join('')}
-      ${unfinished.map(cs => `<tr><td><b>${cs}</b></td><td class="mono">0</td><td>still in the sector when the exercise ended</td></tr>`).join('')}</table>
-    <h3>Events</h3><table>${game.penalties.filter(p => !p.text.startsWith('phraseology')).map(p => `<tr><td class="mono">${fmt(p.t)}</td>${pts(p.pts)}<td>${p.text}</td></tr>`).join('') || '<tr><td>none</td></tr>'}</table>
+    <h3>Flights</h3><table>${game.results.map(r => `<tr><td><b>${esc(r.cs)}</b></td>${pts(r.pts)}<td>${r.items.map(i => `${esc(i[0])} (${i[1]})`).join('<br>') || 'clean hand-off at the right level'}</td></tr>`).join('')}
+      ${unfinished.map(cs => `<tr><td><b>${esc(cs)}</b></td><td class="mono">0</td><td>still in the sector when the exercise ended</td></tr>`).join('')}</table>
+    <h3>Events</h3><table>${game.penalties.filter(p => !p.text.startsWith('phraseology')).map(p => `<tr><td class="mono">${fmt(p.t)}</td>${pts(p.pts)}<td>${esc(p.text)}</td></tr>`).join('') || '<tr><td>none</td></tr>'}</table>
     <h3>Phraseology (${game.transmissions.length - bad.length}/${game.transmissions.length} transmissions clean, −5 per issue)</h3>
-    <table>${bad.map(t => `<tr><td class="mono">${fmt(t.t)}</td><td>“${t.text}”<br><span style="color:var(--warn)">${t.issues.join('<br>')}</span>${t.standard ? `<br><span style="color:var(--acc)">✓ ${t.standard}</span>` : ''}</td></tr>`).join('') || '<tr><td>no issues</td></tr>'}</table>
+    <table>${bad.map(t => `<tr><td class="mono">${fmt(t.t)}</td><td>“${esc(t.text)}”<br><span style="color:var(--warn)">${t.issues.map(esc).join('<br>')}</span>${t.standard ? `<br><span style="color:var(--acc)">✓ ${esc(t.standard)}</span>` : ''}</td></tr>`).join('') || '<tr><td>no issues</td></tr>'}</table>
     <p><button onclick="location.reload()">Play again</button> <button onclick="this.closest('dialog').close()">Close</button></p>`;
   $('#debrief').showModal();
 }
 const fmt = t => `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+
+// ---------- scenarios: generate / import / export / delete ----------
+const playScenario = id => { q.set('s', id); location.search = q; };
+const status = t => { $('#genStatus').textContent = t; };
+// Checks a candidate; returns problems or '' if it is fine to keep.
+function check(s) {
+  const err = validateScenario(s, TEL);
+  if (err.length) return err.join('\n');
+  const p = playthrough(s);
+  return p.finished ? '' : 'left alone, it did not finish within 40 minutes (routes too long or flights too slow)';
+}
+$('#scnTools').onclick = () => { $('#scnDelete').disabled = !scenario.custom; $('#scnDlg').showModal(); };
+$('#scnClose').onclick = () => $('#scnDlg').close();
+$('#genGo').onclick = async () => {
+  if (!getKey()) return $('#keyDlg').showModal();
+  const req = $('#genReq').value.trim(), level = $('#genLevel').value;
+  $('#genGo').disabled = true;
+  let feedback = '';
+  try {
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      status(`generating${attempt > 1 ? ' (fixing problems)' : ''}… about a minute`);
+      const s = await generateScenario(req, level, TEL, feedback);
+      feedback = check(s);
+      if (feedback) { status(`attempt ${attempt} rejected:\n${feedback}`); continue; }
+      const p = playthrough(s);
+      saveCustom([...loadCustom(), s]);
+      status(`✓ ${s.name}: ${s.flights.length} flights, ~${p.minutes} min at ×1, ${p.conflicts} conflicts if left alone. Starting…`);
+      return setTimeout(() => playScenario(s.id), 1500);
+    }
+    status(`gave up after 2 attempts:\n${feedback}`);
+  } catch (e) { status(`error: ${e.message}`); }
+  finally { $('#genGo').disabled = false; }
+};
+$('#scnExport').onclick = () => {
+  const { custom, ...s } = scenario;
+  const a = Object.assign(document.createElement('a'), {
+    href: URL.createObjectURL(new Blob([JSON.stringify(s, null, 2)], { type: 'application/json' })),
+    download: `${s.id}-${s.name.replace(/\W+/g, '_')}.json`,
+  });
+  a.click(); URL.revokeObjectURL(a.href);
+};
+$('#scnImportBtn').onclick = () => $('#scnImport').click();
+$('#scnImport').onchange = async e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  let s;
+  try { s = JSON.parse(await file.text()); } catch { return status('import: not valid JSON'); }
+  const problems = check(s);
+  if (problems) return status(`import rejected:\n${problems}`);
+  if (SCENARIOS.some(x => x.id === s.id)) s.id = `c${Date.now().toString(36)}`; // never shadow a built-in or another import
+  saveCustom([...loadCustom(), { ...s, custom: true }]);
+  status(`✓ imported ${s.name}. Starting…`);
+  setTimeout(() => playScenario(s.id), 1000);
+};
+$('#scnDelete').onclick = () => {
+  if (!scenario.custom || !confirm(`Delete ${scenario.name} from this browser?`)) return;
+  saveCustom(loadCustom().filter(s => s.id !== scenario.id));
+  localStorage.removeItem('atc.scenario');
+  playScenario(BUILTIN[0].id);
+};
 
 // ---------- settings ----------
 $('#settings').onclick = () => { $('#keyIn').value = getKey(); $('#keyDlg').showModal(); };

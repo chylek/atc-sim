@@ -301,3 +301,53 @@ export class Game {
   get score() { return this.results.reduce((s, r) => s + r.pts, 0) + this.penalties.reduce((s, p) => s + p.pts, 0); }
   get maxScore() { return this.sc.flights.length * 100; }
 }
+
+// ---------- scenario checks (built-in, generated and imported scenarios all go through these) ----------
+export const VOICES = ['alloy', 'ash', 'ballad', 'coral', 'echo', 'fable', 'onyx', 'nova', 'sage', 'shimmer', 'verse'];
+
+// Returns a list of problems ([] = valid). tel = designator table (scenarios/telephony.js).
+export function validateScenario(s, tel) {
+  const err = [], fixes = s?.fixes || {};
+  for (const k of ['id', 'name', 'level', 'brief', 'station', 'freq', 'radius', 'fixes', 'airways', 'flights']) if (s?.[k] == null) err.push(`missing ${k}`);
+  if (err.length) return err;
+  if (!(s.radius >= 30 && s.radius <= 60)) err.push(`radius ${s.radius} not in 30..60 NM`);
+  const text = /^[^<>&]{1,600}$/; // no markup in anything that ends up on screen or in prompts (rendering escapes too)
+  for (const k of ['id', 'name', 'level', 'brief', 'station', 'freq']) if (!text.test(String(s[k]))) err.push(`${k} has unsupported characters`);
+  for (const [n, p] of Object.entries(fixes)) {
+    if (!/^[A-Z]{3}$/.test(n)) err.push(`fix name ${n} must be 3 capital letters`);
+    if (!Array.isArray(p) || Math.hypot(p[0], p[1]) > s.radius) err.push(`fix ${n} outside the sector`);
+  }
+  for (const chain of s.airways) for (const f of chain) if (!fixes[f]) err.push(`airway uses unknown fix ${f}`);
+  if (!s.flights.length) err.push('no flights');
+  if (new Set(s.flights.map(f => f.cs)).size !== s.flights.length) err.push('duplicate callsigns');
+  for (const f of s.flights) {
+    const id = String(f.cs);
+    if (!/^[A-Z0-9]{3,8}$/.test(id)) { err.push(`callsign ${id.slice(0, 20)} must be 3-8 capital letters/digits`); continue; }
+    for (const v of [f.type, f.accent, f.next?.[0], ...(f.route || [])]) if (!text.test(String(v))) err.push(`${id}: text field has unsupported characters`);
+    for (const fx of f.route || []) if (!fixes[fx]) err.push(`${id}: unknown fix ${fx}`);
+    if (!(f.route?.length >= 2)) err.push(`${id}: route needs at least 2 fixes`);
+    else {
+      const [a, b] = [fixes[f.route[0]], fixes[f.route.at(-1)]];
+      if (a && Math.hypot(...a) < s.radius - 12) err.push(`${id}: entry fix ${f.route[0]} must be near the boundary (within 12 NM of it)`);
+      if (b && Math.hypot(...b) < s.radius - 12) err.push(`${id}: exit fix ${f.route.at(-1)} must be near the boundary (within 12 NM of it)`);
+    }
+    if (f.tel) { if (f.tel.toUpperCase() !== tel[f.cs.slice(0, 3)]) err.push(`${id}: telephony "${f.tel}" is not the designator of ${f.cs.slice(0, 3)}`); }
+    else if (!/^[A-Z]{5}$/.test(f.cs)) err.push(`${id}: without telephony the callsign must be a registration like OKHUA`);
+    const p = PERF[f.perf];
+    if (!p) err.push(`${id}: perf must be jet, prop or light`);
+    else if (!(f.spd >= p.min && f.spd <= p.max)) err.push(`${id}: speed ${f.spd} outside ${p.min}..${p.max} kt for ${f.perf}`);
+    for (const k of ['fl', 'exitFl']) if (!(f[k] >= 30 && f[k] <= 450)) err.push(`${id}: ${k} ${f[k]} not in 30..450`);
+    if (!(f.t >= 0 && f.t <= 1200)) err.push(`${id}: t ${f.t} not in 0..1200 s`);
+    if (!/^1[1-3]\d\.\d{3}$/.test(f.next?.[1] || '')) err.push(`${id}: next frequency must look like 127.125`);
+    if (!VOICES.includes(f.voice)) err.push(`${id}: unknown voice ${f.voice}`);
+  }
+  return err;
+}
+
+// Runs the scenario with nobody talking: does it end, how long, how many conflicts.
+export function playthrough(s, limit = 2400) {
+  const g = new Game(s);
+  let conflicts = 0;
+  while (!g.finished && g.t < limit) conflicts += g.tick(1).filter(e => e.type === 'conflict').length;
+  return { finished: g.finished, minutes: +(g.t / 60).toFixed(1), conflicts, exited: g.results.length };
+}

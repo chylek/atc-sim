@@ -41,6 +41,16 @@ A scenario is one JS file in `scenarios/` (fixes, airways, flights) listed in `s
 `node test/scenarios.test.mjs` checks fixes, telephony (against `scenarios/telephony.js`, taken from FAA
 JO 7340.2P), and that each scenario plays through when left alone.
 
+### Generated scenarios
+
+**Scenarios… → Generate**: describe what you want to practise and pick a difficulty. `gpt-6.2-sol`
+designs the sector and traffic as structured JSON (~40–60 s). Telephony is filled in from the FAA table,
+never taken from the model. The result is validated (`validateScenario`) and played through once
+with nobody controlling (`playthrough`); problems go back to the model for one repair round. Generated
+scenarios live in this browser's localStorage (★ in the picker). Any scenario can be exported as JSON,
+and an imported file goes through the same checks (markup in text fields is rejected).
+`test/scenarios-e2e.cjs` exercises the whole dialog against the real API.
+
 ## How it works
 
 - `sim.js`: 1 s fixed-step kinematics (standard-rate turns, climb/descent rates,
