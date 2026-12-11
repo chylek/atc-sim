@@ -37,6 +37,47 @@ for (const [what, s] of [
   ['string radius', { ...r1, radius: '45' }],
   ['bad id', { ...r1, id: '../x' }],
   ['not an object', 42],
+  [
+    'area with 2 points',
+    {
+      ...r1,
+      areas: [
+        {
+          name: 'X',
+          kind: 'R',
+          poly: [
+            [0, 0],
+            [1, 1],
+          ],
+          floor: 0,
+          ceiling: 100,
+        },
+      ],
+    },
+  ],
+  [
+    'area floor above ceiling',
+    {
+      ...r1,
+      areas: [
+        {
+          name: 'X',
+          kind: 'R',
+          poly: [
+            [0, 0],
+            [1, 1],
+            [1, 0],
+          ],
+          floor: 200,
+          ceiling: 100,
+        },
+      ],
+    },
+  ],
+  ['storm with string radius', { ...r1, weather: [{ x: 0, y: 0, r: '5', top: 300 }] }],
+  ['constraint at inherited fix', { ...r1, constraints: [{ fix: 'toString', maxFl: 200 }] }],
+  ['request to unknown fix', { ...r1, flights: [{ ...f0, requests: [{ after: 0, kind: 'direct', value: 'XXX' }] }] }],
+  ['weird request kind', { ...r1, flights: [{ ...f0, requests: [{ after: 0, kind: 'land', value: 1 }] }] }],
 ])
   assert.ok(validateScenario(s, TEL).length > 0, what);
 console.log('ok validator: free text allowed, structure strict (inherited names, types, junk)');

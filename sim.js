@@ -8,6 +8,43 @@ export const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 export const brg = (a, b) => norm(Math.atan2(b.x - a.x, b.y - a.y) * R2D);
 const O = { x: 0, y: 0 };
 
+// point-in-polygon (ray casting); poly = [[x, y], ...]
+export function inPoly(p, poly) {
+  let c = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, yi] = poly[i];
+    const [xj, yj] = poly[j];
+    if (yi > p.y !== yj > p.y && p.x < ((xj - xi) * (p.y - yi)) / (yj - yi) + xi) c = !c;
+  }
+  return c;
+}
+// shortest distance from point c to segment a-b
+export function segDist(a, b, c) {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const L = dx * dx + dy * dy;
+  const t = L ? Math.max(0, Math.min(1, ((c.x - a.x) * dx + (c.y - a.y) * dy) / L)) : 0;
+  return Math.hypot(a.x + t * dx - c.x, a.y + t * dy - c.y);
+}
+// heading that passes storm c on the given side with a 2 NM margin (tangent to the enlarged circle)
+const avoidHdg = (ac, c, side) => {
+  const off = Math.asin(Math.min(1, (c.r + 2) / Math.max(dist(ac, c), 0.1))) * R2D + 5;
+  return Math.round(norm(brg(ac, c) + (side === 'L' ? -off : off)) / 5) * 5 || 360;
+};
+const ahead = (ac, nm) => ({ x: ac.x + Math.sin(ac.hdg / R2D) * nm, y: ac.y + Math.cos(ac.hdg / R2D) * nm });
+// straight-line prediction t seconds ahead: current track and speed, vertical rate towards the selected level
+const predict = (a, t) => {
+  const nm = (a.spd / 3600) * t;
+  const r = ((Math.sign(a.tgtAlt - a.alt) > 0 ? PERF[a.perf].roc : PERF[a.perf].rod) / 60) * t;
+  return {
+    x: a.x + Math.sin(a.hdg / R2D) * nm,
+    y: a.y + Math.cos(a.hdg / R2D) * nm,
+    alt: Math.abs(a.tgtAlt - a.alt) <= r ? a.tgtAlt : a.alt + Math.sign(a.tgtAlt - a.alt) * r,
+  };
+};
+export const areaActive = (a, t) => (a.from ?? 0) <= t && t <= (a.to ?? Number.POSITIVE_INFINITY);
+const inArea = (p, a) => inPoly(p, a.poly) && p.alt >= a.floor * 100 && p.alt <= a.ceiling * 100;
+
 const PERF = {
   // ft/min climb, ft/min descent, kt min/max, kt/s
   jet: { roc: 2200, rod: 2200, min: 160, max: 340, acc: 1 },
@@ -76,6 +113,8 @@ export function spawn(f, sc) {
     rbErr: null,
     wake: WAKE[f.type] || 'M',
     sq: squawk(f.cs),
+    requests: [...(f.requests || [])], // scripted pilot requests, consumed in order
+    req: null, // pending request the controller has not answered yet
   };
   ac.hdg = ac.tgtHdg = brg(ac, entry);
   return ac;
@@ -128,6 +167,27 @@ export function initialCall(ac, sc) {
     ? `passing ${spokenFl(Math.round(ac.alt / 100))}, ${vs(ac) > 0 ? 'climbing' : 'descending'} ${spokenFl(ac.tgtAlt / 100)}`
     : spokenFl(ac.alt / 100);
   return `${sc.station}, ${spokenCs(ac)}, ${lvl}`;
+}
+
+// What the pilot says when asking for something (again = second attempt after no answer).
+export function requestText(ac, r, sc, again = false) {
+  const head = `${sc.station}, ${spokenCs(ac)}, ${again ? 'I say again, ' : ''}${r.prefix || ''}`;
+  if (r.kind === 'direct') return `${head}request direct ${spell(r.value)}`;
+  if (r.kind === 'level') return `${head}request ${r.value * 100 > ac.alt ? 'climb' : 'descent'} ${spokenFl(r.value)}`;
+  return `${head}request deviation ${spell(r.value)} degrees ${r.side === 'L' ? 'left' : 'right'} due weather`;
+}
+
+// "approved" means: do what you asked for. Turned into a concrete instruction so readback/labels/errors all apply.
+function approveAs(ac, ins) {
+  const r = ac.req;
+  if (ins.kind !== 'approve' || !r) return ins;
+  if (r.kind === 'direct') return { kind: 'direct', value: r.value };
+  if (r.kind === 'level') return { kind: r.value * 100 > ac.alt ? 'climb' : 'descend', value: String(r.value) };
+  return {
+    kind: r.side === 'L' ? 'turn_left' : 'turn_right',
+    value: String(r.hdg).padStart(3, '0'),
+    say: `deviating ${r.side === 'L' ? 'left' : 'right'}, wilco`,
+  };
 }
 
 const toFl = v => {
@@ -199,8 +259,10 @@ export function apply(ac, ins, sc) {
         : `maintaining ${spokenFl(Math.round(ac.alt / 100))}`;
     case 'say_heading':
       return `heading ${spokenHdg(Math.round(ac.hdg) || 360)}`;
+    case 'deny':
+      return ac.req ? 'roger' : null;
     default:
-      return null; // not understood
+      return null; // not understood (incl. 'approve' with nothing pending)
   }
 }
 
@@ -258,10 +320,11 @@ const refused = r => r === null || /^(say again|confirm|unable)/.test(r);
 // level/heading/speed instruction is misheard: read back AND flown wrong (Mode S then shows the mismatch).
 export function readback(ac, instructions, sc, { rng = Math.random, errRate = 0 } = {}) {
   let erred = false;
-  const parts = instructions.map(i => {
+  const parts = instructions.map(approveAs.bind(null, ac)).map(i => {
     const wrong = !erred && !ac.rbErr && GROUP[i.kind] && rng() < errRate;
     const flown = wrong ? garble(i, ac, rng) : i;
-    const r = apply(ac, flown, sc);
+    const applied = apply(ac, flown, sc);
+    const r = i.say && !refused(applied) ? i.say : applied; // e.g. "deviating left, wilco" instead of the heading
     if (!refused(r)) {
       record(ac, i);
       if (wrong) {
@@ -305,15 +368,7 @@ export function conflictPairs(acs, sc) {
 // selected level), sampled every 10 s up to `horizon` seconds ahead.
 export function stcaPairs(acs, sc, horizon = 120) {
   const live = acs.filter(a => Math.hypot(a.x, a.y) <= sc.radius + 5);
-  const at = (a, t) => {
-    const nm = (a.spd / 3600) * t,
-      r = ((Math.sign(a.tgtAlt - a.alt) > 0 ? PERF[a.perf].roc : PERF[a.perf].rod) / 60) * t;
-    return {
-      x: a.x + Math.sin(a.hdg / R2D) * nm,
-      y: a.y + Math.cos(a.hdg / R2D) * nm,
-      alt: Math.abs(a.tgtAlt - a.alt) <= r ? a.tgtAlt : a.alt + Math.sign(a.tgtAlt - a.alt) * r,
-    };
-  };
+  const at = predict;
   const out = [];
   for (let i = 0; i < live.length; i++)
     for (let j = i + 1; j < live.length; j++) {
@@ -331,7 +386,7 @@ export function stcaPairs(acs, sc, horizon = 120) {
 
 export function loadScenario(raw) {
   const fixes = Object.fromEntries(Object.entries(raw.fixes).map(([k, [x, y]]) => [k, { x, y }]));
-  return { ...raw, fixes };
+  return { areas: [], weather: [], constraints: [], ...raw, fixes };
 }
 
 export class Game {
@@ -345,14 +400,33 @@ export class Game {
     this.transmissions = []; // {t, text, cs, issues, standard}
     this.inConflict = new Set();
     this.stca = new Set();
+    this.areaHits = new Set(); // ac/area and ac/storm pairs already penalised
     this.rng = Math.random;
     this.errRate = raw.readbackErrors ?? 0.15; // share of instructions the pilot mishears
+    this.wx = this.sc.weather.map((w, id) => ({ ...w, id, name: w.name || `CB${id + 1}` })); // cells drift
+    this.apw = new Set(); // callsigns predicted to enter an active area
+  }
+
+  ask(ac, r, ev) {
+    ac.req = { ...r, t: this.t };
+    ev.push({ type: 'request', ac, text: requestText(ac, ac.req, this.sc) });
   }
 
   // Pilot reply incl. readback-error bookkeeping: correcting the same kind of instruction counts as caught.
   reply(ac, instructions) {
     const pending = ac.rbErr;
+    const req = ac.req;
     const rb = readback(ac, instructions, this.sc, { rng: this.rng, errRate: pending ? 0 : this.errRate });
+    // a request is answered by approve/deny or by any instruction of its kind (e.g. a different heading)
+    const answers = {
+      direct: ['direct', 'resume_navigation'],
+      level: ['climb', 'descend', 'maintain_level'],
+      weather: ['heading', 'turn_left', 'turn_right'],
+    };
+    if (req && instructions.some(i => i.kind === 'approve' || i.kind === 'deny' || answers[req.kind].includes(i.kind))) {
+      if (req.kind === 'weather' && !instructions.some(i => i.kind === 'deny')) ac.wxDev = req.cell;
+      ac.req = null;
+    }
     if (pending && instructions.some(i => GROUP[i.kind] === pending.group)) {
       this.penalise(`caught ${ac.cs}'s wrong readback (${pending.group} ${pending.flown} instead of ${pending.said})`, 20);
       ac.rbErr = null;
@@ -402,6 +476,46 @@ export class Game {
     }
     this.stca = stca;
     for (const ac of this.acs) if (ac.rbErr?.t != null && this.t - ac.rbErr.t > 60) this.missedReadback(ac);
+    for (const w of this.wx) {
+      w.x += ((w.drift?.[0] || 0) / 3600) * dt;
+      w.y += ((w.drift?.[1] || 0) / 3600) * dt;
+    }
+    const apw = new Set();
+    for (const ac of this.acs) {
+      if (!ac.called) continue;
+      this.requests(ac, ev);
+      this.weather(ac, ev);
+      // restricted areas: infringement now, or predicted within 2 minutes (APW)
+      for (const a of this.sc.areas) {
+        if (!areaActive(a, this.t)) continue;
+        const key = `${ac.cs}/${a.name}`;
+        if (inArea(ac, a) && !this.areaHits.has(key)) {
+          this.areaHits.add(key);
+          this.penalise(`${ac.cs} entered ${a.kind} area ${a.name}`, -100);
+          ev.push({ type: 'area', ac, area: a });
+        }
+        if (!inArea(ac, a) && [10, 30, 60, 90, 120].some(t => inArea(predict(ac, t), a))) {
+          apw.add(ac.cs);
+          if (!this.apw.has(ac.cs)) ev.push({ type: 'apw', ac, area: a });
+        }
+      }
+      // published restrictions at fixes, checked once when passing within 2 NM
+      for (const c of this.sc.constraints) {
+        if (ac.consDone?.has(c.fix) || dist(ac, this.sc.fixes[c.fix]) > 2) continue;
+        ac.consDone ??= new Set();
+        ac.consDone.add(c.fix);
+        const fl = Math.round(ac.alt / 100);
+        const bad = [];
+        if (c.maxFl != null && fl > c.maxFl + 2) bad.push(`FL${fl} above FL${c.maxFl}`);
+        if (c.minFl != null && fl < c.minFl - 2) bad.push(`FL${fl} below FL${c.minFl}`);
+        if (c.maxSpd != null && ac.spd > c.maxSpd + 5) bad.push(`${Math.round(ac.spd)} kt above ${c.maxSpd} kt`);
+        if (bad.length) {
+          this.penalise(`${ac.cs} at ${c.fix}: ${bad.join(', ')}`, -30);
+          ev.push({ type: 'constraint', ac, text: `${ac.cs} at ${c.fix}: ${bad.join(', ')}` });
+        }
+      }
+    }
+    this.apw = apw;
     for (const ac of [...this.acs]) {
       // gone: beyond the boundary, after its first call, and moving away from CAP
       if (ac.called && Math.hypot(ac.x, ac.y) > this.sc.radius + 3 && Math.abs(turnDiff(ac.hdg, brg(O, ac))) < 90) {
@@ -413,6 +527,73 @@ export class Game {
       }
     }
     return ev;
+  }
+
+  // Scripted requests (once the controller has talked to the aircraft), repeats and ignored requests.
+  requests(ac, ev) {
+    if (ac.handedOff) return;
+    ac.calledT ??= this.t;
+    if (ac.talked && !ac.req && ac.wxDev == null && ac.requests.length && this.t - ac.calledT >= ac.requests[0].after) {
+      this.ask(ac, ac.requests.shift(), ev);
+    }
+    if (!ac.req) return;
+    const age = this.t - ac.req.t;
+    if (age >= 120) {
+      this.penalise(`${ac.cs}'s request (${ac.req.kind} ${ac.req.value}) was never answered`, -20);
+      ac.req = null;
+    } else if (age >= 60 && !ac.req.repeated) {
+      ac.req.repeated = true;
+      ev.push({ type: 'request', ac, text: requestText(ac, ac.req, this.sc, true) });
+    }
+  }
+
+  // Thunderstorms: ask to deviate when one is ahead, deviate anyway when too close, report clear afterwards.
+  weather(ac, ev) {
+    if (ac.handedOff) return; // after transfer the storm is the next sector's business
+    for (const c of this.wx) {
+      const key = `${ac.cs}/${c.id}`;
+      if (dist(ac, c) < c.r && ac.alt < c.top * 100 && !this.areaHits.has(key)) {
+        this.areaHits.add(key);
+        this.penalise(`${ac.cs} flew through a thunderstorm (${c.name})`, -50);
+        ev.push({ type: 'wx', ac, cell: c });
+      }
+    }
+    const cell = id => this.wx.find(c => c.id === id);
+    if (ac.req?.kind === 'weather') {
+      const c = cell(ac.req.cell);
+      if (dist(ac, c) - c.r < 3) {
+        // no answer and nearly there: the pilot deviates on his own (as real crews would)
+        const r = ac.req;
+        apply(ac, { kind: r.side === 'L' ? 'turn_left' : 'turn_right', value: String(avoidHdg(ac, c, r.side)) }, this.sc);
+        ac.wxDev = r.cell;
+        ac.req = null;
+        this.penalise(`${ac.cs} had to deviate around ${c.name} without a clearance`, -30);
+        ev.push({
+          type: 'say',
+          ac,
+          text: `${this.sc.station}, ${spokenCs(ac)}, deviating ${r.side === 'L' ? 'left' : 'right'} due weather`,
+        });
+      }
+      return;
+    }
+    if (ac.wxDev != null) {
+      const c = cell(ac.wxDev);
+      const next = this.sc.fixes[ac.route[ac.leg]];
+      if (!next || segDist(ac, next, c) > c.r + 3) {
+        ac.wxDev = null;
+        if (next && !ac.req) this.ask(ac, { kind: 'direct', value: ac.route[ac.leg], prefix: 'clear of weather, ' }, ev);
+      }
+      return;
+    }
+    for (const c of this.wx) {
+      // a storm ahead outranks any other pending request
+      if (ac.alt >= c.top * 100 || dist(ac, c) < c.r || segDist(ac, ahead(ac, 25), c) > c.r + 2) continue;
+      const side = turnDiff(ac.hdg, brg(ac, c)) >= 0 ? 'L' : 'R'; // storm on the right -> go left
+      const hdg = avoidHdg(ac, c, side);
+      const deg = Math.max(10, Math.round(Math.abs(turnDiff(ac.hdg, hdg)) / 10) * 10);
+      this.ask(ac, { kind: 'weather', cell: c.id, side, hdg, value: deg }, ev);
+      return;
+    }
   }
 
   penalise(text, pts) {
@@ -479,6 +660,29 @@ function check(s, tel) {
     }
     for (const f of chain) if (!has(fixes, f)) err.push(`airway uses unknown fix ${String(f).slice(0, 20)}`);
   }
+  for (const k of ['areas', 'weather', 'constraints']) if (s[k] != null && !Array.isArray(s[k])) return [...err, `${k} must be an array`];
+  const pt = p => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite);
+  for (const a of s.areas || []) {
+    const n = String(a?.name).slice(0, 20);
+    if (!str(a?.name, 12)) err.push('area name must be text of 1-12 characters');
+    if (!['P', 'R', 'D', 'TRA'].includes(a?.kind)) err.push(`area ${n}: kind must be P, R, D or TRA`);
+    if (!Array.isArray(a?.poly) || a.poly.length < 3 || a.poly.length > 24 || !a.poly.every(pt))
+      err.push(`area ${n}: poly must be 3-24 [x, y] points`);
+    if (!num(a?.floor, 0, 600) || !num(a?.ceiling, 0, 600) || a.floor >= a.ceiling) err.push(`area ${n}: floor < ceiling, FL 0..600`);
+    for (const k of ['from', 'to']) if (a?.[k] != null && !num(a[k], 0, 7200)) err.push(`area ${n}: ${k} must be 0..7200 s`);
+  }
+  for (const w of s.weather || []) {
+    if (!num(w?.x, -80, 80) || !num(w?.y, -80, 80) || !num(w?.r, 1, 15) || !num(w?.top, 100, 600))
+      err.push('weather cell needs x, y (NM), r 1..15 NM, top FL100..600');
+    if (w?.drift != null && !(pt(w.drift) && w.drift.every(v => Math.abs(v) <= 40)))
+      err.push('weather drift must be [dx, dy] kt, each within 40');
+    if (w?.name != null && !str(w.name, 12)) err.push('weather name must be text of 1-12 characters');
+  }
+  for (const c of s.constraints || []) {
+    if (!has(fixes, c?.fix)) err.push(`constraint at unknown fix ${String(c?.fix).slice(0, 20)}`);
+    for (const k of ['maxFl', 'minFl']) if (c?.[k] != null && !num(c[k], 30, 450)) err.push(`constraint ${k} must be 30..450`);
+    if (c?.maxSpd != null && !num(c.maxSpd, 100, 400)) err.push('constraint maxSpd must be 100..400 kt');
+  }
   if (!s.flights.length || s.flights.length > 20) err.push('1-20 flights');
   if (new Set(s.flights.map(f => f?.cs)).size !== s.flights.length) err.push('duplicate callsigns');
   for (const f of s.flights) {
@@ -517,6 +721,18 @@ function check(s, tel) {
     if (!Array.isArray(f.next) || !str(f.next[0], 40) || !/^1[1-3]\d\.\d{3}$/.test(f.next[1]))
       err.push(`${id}: next must be ["Unit name", "127.125"]`);
     if (!VOICES.includes(f.voice)) err.push(`${id}: unknown voice`);
+    if (f.requests != null) {
+      if (!Array.isArray(f.requests) || f.requests.length > 5) err.push(`${id}: requests must be a list of at most 5`);
+      else
+        for (const r of f.requests) {
+          if (!num(r?.after, 0, 1800)) err.push(`${id}: request after must be 0..1800 s`);
+          if (r?.kind === 'direct') {
+            if (!has(fixes, r.value)) err.push(`${id}: request direct to unknown fix`);
+          } else if (r?.kind === 'level') {
+            if (!num(r.value, 30, 450)) err.push(`${id}: requested level must be 30..450`);
+          } else err.push(`${id}: request kind must be direct or level`);
+        }
+    }
   }
   return err;
 }

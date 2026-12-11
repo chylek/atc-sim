@@ -1,7 +1,7 @@
 // UI glue: radar scope, strips, push-to-talk, radio queue, debrief.
 import BUILTIN from './scenarios/index.js';
 import TEL from './scenarios/telephony.js';
-import { brg, dist, Game, initialCall, mismatches, playthrough, spell, spokenCs, validateScenario, vs } from './sim.js';
+import { areaActive, brg, dist, Game, initialCall, mismatches, playthrough, spell, spokenCs, validateScenario, vs } from './sim.js';
 import {
   audio,
   forgetKey,
@@ -118,7 +118,13 @@ async function controllerSaid(text) {
 async function respond(text) {
   if (!text || over) return;
   log('atc', 'ATC', text);
-  const traffic = onFreq().map(a => ({ ...a, spoken: spokenCs(a) }));
+  const pendingText = r =>
+    !r
+      ? ''
+      : r.kind === 'weather'
+        ? `deviation ${r.value} degrees ${r.side === 'L' ? 'left' : 'right'} due weather`
+        : `${r.kind === 'direct' ? 'direct' : 'flight level'} ${r.value}`;
+  const traffic = onFreq().map(a => ({ ...a, spoken: spokenCs(a), pending: pendingText(a.req) }));
   let res;
   const judged = understand(text, traffic, sc, MODELS.judge); // slower, better phraseology grading, doesn't block the pilot
   try {
@@ -223,6 +229,11 @@ $('#typed').addEventListener('keydown', e => {
 function tick() {
   for (const e of game.tick(1)) {
     if (e.type === 'call') pilotSays(e.ac, initialCall(e.ac, sc), false, true);
+    if (e.type === 'request' || e.type === 'say') pilotSays(e.ac, e.text);
+    if (e.type === 'apw') log('sys', 'APW', `${e.ac.cs} predicted to enter ${e.area.kind} area ${e.area.name}`);
+    if (e.type === 'area') log('sys', '⛔', `${e.ac.cs} entered ${e.area.kind} area ${e.area.name} (−100)`);
+    if (e.type === 'wx') log('sys', '⛈', `${e.ac.cs} flew through ${e.cell.name} (−50)`);
+    if (e.type === 'constraint') log('sys', '⚠', `${e.text} (−30)`);
     if (e.type === 'stca') log('sys', 'STCA', `${e.a.cs} / ${e.b.cs} predicted to lose separation within 2 min`);
     if (e.type === 'conflict') log('sys', '⚠', `separation lost ${e.a.cs} / ${e.b.cs} (−100)`);
     if (e.type === 'exit')
@@ -318,6 +329,41 @@ function draw() {
   g2.stroke();
   g2.setLineDash([]);
 
+  // restricted areas: magenta when active, dotted grey when not
+  for (const a of sc.areas) {
+    const on = areaActive(a, game.t);
+    g2.beginPath();
+    a.poly.forEach(([x, y], i) => {
+      g2[i ? 'lineTo' : 'moveTo'](...P({ x, y }));
+    });
+    g2.closePath();
+    g2.fillStyle = on ? 'rgba(219,97,162,0.10)' : 'rgba(125,138,153,0.05)';
+    g2.fill();
+    g2.setLineDash(on ? [] : [3, 4]);
+    g2.strokeStyle = on ? '#db61a2' : '#4a5562';
+    g2.stroke();
+    g2.setLineDash([]);
+    const c = a.poly.reduce((m, [x, y]) => ({ x: m.x + x / a.poly.length, y: m.y + y / a.poly.length }), { x: 0, y: 0 });
+    const [lx, ly] = P(c);
+    g2.fillStyle = on ? '#db61a2' : '#5b6673';
+    g2.fillText(`${a.kind} ${a.name}`, lx - 20, ly - 4);
+    const when = a.from != null || a.to != null ? ` ${fmt(a.from ?? 0)}-${a.to != null ? fmt(a.to) : ''}` : '';
+    g2.fillText(`${fl3(a.floor)}-${fl3(a.ceiling)}${when}`, lx - 20, ly + 9);
+  }
+  // thunderstorms: drifting cells, green rim to yellow core
+  for (const w of game.wx) {
+    const [x, y] = P(w);
+    const grad = g2.createRadialGradient(x, y, 0, x, y, w.r * s);
+    grad.addColorStop(0, 'rgba(210,153,34,0.45)');
+    grad.addColorStop(1, 'rgba(63,185,80,0.12)');
+    g2.fillStyle = grad;
+    g2.beginPath();
+    g2.arc(x, y, w.r * s, 0, 7);
+    g2.fill();
+    g2.fillStyle = '#d29922';
+    g2.fillText(`${w.name} ${fl3(w.top)}`, x - 18, y + 4);
+  }
+
   g2.strokeStyle = '#1f3a2e';
   for (const chain of sc.airways) {
     g2.beginPath();
@@ -345,6 +391,12 @@ function draw() {
     }
     g2.fillStyle = '#5f7f70';
     g2.fillText(n, x - 9, y + 15);
+    const c = consAt.get(n);
+    if (c) {
+      const txt = [c.maxFl != null && `≤${fl3(c.maxFl)}`, c.minFl != null && `≥${fl3(c.minFl)}`, c.maxSpd != null && `≤${c.maxSpd}kt`];
+      g2.fillStyle = '#d29922';
+      g2.fillText(txt.filter(Boolean).join(' '), x - 9, y + 27);
+    }
   }
 
   const vec = +$('#vec').value;
@@ -353,7 +405,17 @@ function draw() {
   view = { s, cx, cy };
   const hover = nearestAc(mouse);
   for (const a of game.acs) {
-    const col = conf.has(a.cs) ? '#f85149' : stca.has(a.cs) ? '#f0883e' : a.handedOff ? '#3b6ea8' : a.called ? '#e6edf3' : '#5b6673';
+    const col = conf.has(a.cs)
+      ? '#f85149'
+      : stca.has(a.cs)
+        ? '#f0883e'
+        : game.apw.has(a.cs)
+          ? '#db61a2'
+          : a.handedOff
+            ? '#3b6ea8'
+            : a.called
+              ? '#e6edf3'
+              : '#5b6673';
     const [x, y] = P(a);
     g2.fillStyle = g2.strokeStyle = col;
     for (const t of a.trail) {
@@ -387,6 +449,12 @@ function draw() {
     if (ext) lines.push([`A${a.sq} SFL${fl3(a.tgtAlt / 100)} HDG${fl3(a.hdg)} IAS${Math.round(a.spd)}`, '#8b949e']);
     const mm = a.called && !a.handedOff ? mismatches(a) : []; // CLAM-style Mode S check: selected ≠ cleared
     if (mm.length) lines.push([`⚠ ${mm.join(' ')}`, '#d29922']);
+    const rq = a.req;
+    if (rq)
+      lines.push([
+        `REQ ${rq.kind === 'weather' ? `WX ${rq.side}${rq.value}` : rq.kind === 'level' ? `FL${fl3(rq.value)}` : rq.value}`,
+        '#58a6ff',
+      ]);
     lines.forEach(([l, c], i) => {
       g2.fillStyle = c;
       g2.fillText(l, x + 9, y - 12 + i * 12);
@@ -414,6 +482,7 @@ function draw() {
 requestAnimationFrame(draw);
 
 const onAirway = new Set(sc.airways.flat());
+const consAt = new Map(sc.constraints.map(c => [c.fix, c]));
 
 // ---------- radar interaction: hover/tap = extended label, Measure = range/bearing line ----------
 const fl3 = n => String(Math.round(n) || (n === 0 ? 0 : 360)).padStart(3, '0');

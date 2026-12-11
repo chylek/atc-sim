@@ -85,6 +85,14 @@ correct phrasing.
   already happened.
 - **Measure:** range/bearing line between two points or aircraft. An end snapped to an aircraft follows it.
 
+- **Areas** (magenta, P/R/D/TRA with vertical limits and optional active time): entering one costs 100;
+  APW warns when an aircraft is predicted to enter within 2 minutes.
+- **Thunderstorms** (drifting cells): pilots ask to deviate ("approved" / a heading / "unable"); unanswered
+  and close, they deviate on their own (−30); flying through costs 50. When clear they ask for a direct.
+- **Fix restrictions** (amber under a fix, e.g. ≤260): checked when an aircraft passes within 2 NM (−30).
+- **Pilot requests** (REQ in the label): directs and levels; answer within a minute or they ask again,
+  two minutes unanswered costs 20.
+
 Pilots mishear about 15 % of level/heading/speed instructions. They read back the wrong value and fly
 it. `?errors=0.5` in the URL sets the rate.
 

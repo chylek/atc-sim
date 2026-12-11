@@ -32,4 +32,16 @@ for (const model of [MODELS.nlu, MODELS.judge])
     if (!ok) fail++;
     console.log(ok ? 'ok  ' : 'FAIL', model, '|', text, '|', r.callsign, '|', r.issues.join(' ; ') || '-');
   }
+// answering a pending request: the fast model must tell approve from deny
+const asking = known.map(a => (a.cs === 'TVS024' ? { ...a, pending: 'flight level 330' } : a));
+for (const [text, kind] of [
+  ['Skytravel zero two four, approved', 'approve'],
+  ['Skytravel zero two four, unable due traffic, maintain flight level two five zero', 'deny'],
+  ['Skytravel zero two four, climb flight level three three zero', 'climb'],
+]) {
+  const r = await understand(text, asking, g.sc);
+  const ok = r.callsign === 'TVS024' && r.instructions.some(i => i.kind === kind);
+  if (!ok) fail++;
+  console.log(ok ? 'ok  ' : 'FAIL', MODELS.nlu, '|', text, '|', r.instructions.map(i => i.kind).join(','));
+}
 assert.equal(fail, 0, `${fail} case(s) failed`);

@@ -56,6 +56,8 @@ const KINDS = [
   'radar_contact',
   'say_level',
   'say_heading',
+  'approve',
+  'deny',
   'other',
 ];
 
@@ -91,6 +93,9 @@ The trainee is the radar controller. You get the speech-recognition transcript o
    climb/descend/maintain_level: flight level as a number ("150"); an altitude in feet as feet ("6000").
    speed: knots. direct: fix id from the list. contact: frequency "127.125".
    radar_contact: "radar contact"/"identified". say_level/say_heading: the controller asks for them.
+   approve: the controller grants the aircraft's PENDING request without restating it ("approved", "deviation
+   approved", "cleared as requested"). If he restates it ("climb FL370", "direct KLF"), emit that instruction instead.
+   deny: he refuses a pending request ("unable", "negative, due traffic", "maintain present level/heading").
    other: anything else (value = the words). No instructions at all → empty list.
 3. List deviations from ICAO standard phraseology (Doc 4444 / Doc 9432) as short English notes, e.g.:
    callsign missing, or given only after the instruction (a callsign at the very start is correct; judge its
@@ -109,7 +114,7 @@ The trainee is the radar controller. You get the speech-recognition transcript o
 export async function understand(text, traffic, sc, model = MODELS.nlu) {
   const ctx = `Sector: ${sc.station}, ${sc.freq}. Fixes: ${Object.keys(sc.fixes).join(', ')}.
 Traffic on frequency:
-${traffic.map(a => `- ${a.cs} (telephony "${a.spoken}"${a.talked ? '' : ', called in, awaiting first reply'}), ${a.type}, FL${Math.round(a.alt / 100)}${a.tgtAlt !== a.alt ? ` cleared FL${a.tgtAlt / 100}` : ''}, heading ${Math.round(a.hdg)}, ${Math.round(a.spd)} kt, route ${a.route.join(' ')}; next sector ${a.next.join(' ')}`).join('\n')}
+${traffic.map(a => `- ${a.cs} (telephony "${a.spoken}"${a.talked ? '' : ', called in, awaiting first reply'}${a.pending ? `, PENDING REQUEST: ${a.pending}` : ''}), ${a.type}, FL${Math.round(a.alt / 100)}${a.tgtAlt !== a.alt ? ` cleared FL${a.tgtAlt / 100}` : ''}, heading ${Math.round(a.hdg)}, ${Math.round(a.spd)} kt, route ${a.route.join(' ')}; next sector ${a.next.join(' ')}`).join('\n')}
 
 Transcript: "${text}"`;
   const r = await post('/chat/completions', {
@@ -209,7 +214,7 @@ const GEN_MODEL = 'gpt-6.2-sol';
 const GEN_SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['name', 'station', 'freq', 'radius', 'brief', 'fixes', 'airways', 'flights'],
+  required: ['name', 'station', 'freq', 'radius', 'brief', 'fixes', 'airways', 'flights', 'areas', 'weather', 'constraints'],
   properties: {
     name: { type: 'string', description: 'e.g. "VEGA 5": a 4-letter word and a digit' },
     station: { type: 'string', description: 'e.g. "Vega Radar"' },
@@ -226,12 +231,67 @@ const GEN_SCHEMA = {
       },
     },
     airways: { type: 'array', items: { type: 'array', items: { type: 'string' } } },
+    areas: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['name', 'kind', 'poly', 'floor', 'ceiling', 'from', 'to'],
+        properties: {
+          name: { type: 'string' },
+          kind: { type: 'string', enum: ['P', 'R', 'D', 'TRA'] },
+          poly: {
+            type: 'array',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['x', 'y'],
+              properties: { x: { type: 'number' }, y: { type: 'number' } },
+            },
+          },
+          floor: { type: 'integer' },
+          ceiling: { type: 'integer' },
+          from: { type: ['integer', 'null'] },
+          to: { type: ['integer', 'null'] },
+        },
+      },
+    },
+    weather: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['x', 'y', 'r', 'top', 'dx', 'dy'],
+        properties: {
+          x: { type: 'number' },
+          y: { type: 'number' },
+          r: { type: 'number' },
+          top: { type: 'integer' },
+          dx: { type: 'number' },
+          dy: { type: 'number' },
+        },
+      },
+    },
+    constraints: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['fix', 'maxFl', 'minFl', 'maxSpd'],
+        properties: {
+          fix: { type: 'string' },
+          maxFl: { type: ['integer', 'null'] },
+          minFl: { type: ['integer', 'null'] },
+          maxSpd: { type: ['integer', 'null'] },
+        },
+      },
+    },
     flights: {
       type: 'array',
       items: {
         type: 'object',
         additionalProperties: false,
-        required: ['t', 'cs', 'type', 'perf', 'route', 'fl', 'spd', 'exitFl', 'next_unit', 'next_freq', 'voice', 'accent'],
+        required: ['t', 'cs', 'type', 'perf', 'route', 'fl', 'spd', 'exitFl', 'next_unit', 'next_freq', 'voice', 'accent', 'requests'],
         properties: {
           t: { type: 'integer' },
           cs: { type: 'string' },
@@ -245,6 +305,20 @@ const GEN_SCHEMA = {
           next_freq: { type: 'string' },
           voice: { type: 'string', enum: ['alloy', 'ash', 'ballad', 'coral', 'echo', 'fable', 'onyx', 'nova', 'sage', 'shimmer', 'verse'] },
           accent: { type: 'string' },
+          requests: {
+            type: 'array',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['after', 'kind', 'fix', 'fl'],
+              properties: {
+                after: { type: 'integer' },
+                kind: { type: 'string', enum: ['direct', 'level'] },
+                fix: { type: ['string', 'null'] },
+                fl: { type: ['integer', 'null'] },
+              },
+            },
+          },
         },
       },
     },
@@ -270,7 +344,13 @@ Use ONLY these designators: ${Object.entries(tel)
   .join(', ')}.
 Light aircraft: a 5-letter registration like OKHUA (no designator). next_unit/next_freq: the adjacent unit
 the flight is handed to (e.g. "Prague Radar", "127.125"). accent: matching the airline's country.
-intro = 2-3 flights, no conflicts; medium = 5-7 flights, 2-3 conflicts; hard = 7-9 flights, 3-5 conflicts or a tight merge.`;
+intro = 2-3 flights, no conflicts; medium = 5-7 flights, 2-3 conflicts; hard = 7-9 flights, 3-5 conflicts or a tight merge.
+Optional elements (use them when the trainee asks, sometimes on medium/hard; otherwise empty lists):
+- areas: restricted/danger/prohibited/TRA polygons (3-12 points, NM), vertical limits floor-ceiling in FL, optional active
+  window from/to in seconds (null = always). Put one across an airway so traffic must be vectored or levelled around it.
+- weather: thunderstorm cells (x, y, radius r 2-8 NM, top FL300-450), drifting dx/dy kt (0-15). Pilots ask to deviate.
+- constraints: published restrictions at a fix: maxFl/minFl (e.g. "at or below FL260 at KLF"), maxSpd kt; null if unused.
+- flights[].requests: pilot requests after \`after\` seconds on frequency: kind direct (fix) or level (fl); 0-2 per scenario.`;
 
 const telCase = t => (!t ? '' : t.length <= 3 ? t : t[0] + t.slice(1).toLowerCase()); // KLM stays spelled, SPEEDBIRD -> Speedbird
 
@@ -298,11 +378,20 @@ export async function generateScenario(request, level, tel, feedback = '') {
     radius: g.radius,
     fixes: Object.fromEntries(g.fixes.map(f => [f.name.toUpperCase(), [Math.round(f.x * 10) / 10, Math.round(f.y * 10) / 10]])),
     airways: g.airways,
+    areas: g.areas.map(({ poly, from, to, ...a }) => ({
+      ...a,
+      poly: poly.map(p => [p.x, p.y]),
+      ...(from != null && { from }),
+      ...(to != null && { to }),
+    })),
+    weather: g.weather.map(({ dx, dy, ...w }) => ({ ...w, drift: [dx, dy] })),
+    constraints: g.constraints.map(c => Object.fromEntries(Object.entries(c).filter(([, v]) => v != null))),
     flights: g.flights.map(({ next_unit, next_freq, ...f }) => ({
       ...f,
       cs: f.cs.toUpperCase(),
       tel: telCase(tel[f.cs.slice(0, 3).toUpperCase()]),
       next: [next_unit, next_freq],
+      requests: f.requests.map(r => ({ after: r.after, kind: r.kind, value: r.kind === 'direct' ? r.fix : r.fl })),
     })),
     custom: true,
     request,
