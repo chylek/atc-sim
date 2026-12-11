@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import all from '../scenarios/index.js';
 import TEL from '../scenarios/telephony.js';
-import { validateScenario, playthrough } from '../sim.js';
+import { playthrough, validateScenario } from '../sim.js';
 
 assert.equal(new Set(all.map(s => s.id)).size, all.length, 'unique ids');
 for (const s of all) {
@@ -12,13 +12,20 @@ for (const s of all) {
   console.log(`ok ${s.id}: ${s.flights.length} flights, ${r.minutes} min idle, ${r.conflicts} conflicts if left alone`);
 }
 // the validator catches the classic mistakes
-const bad = { ...all[1], flights: [{ ...all[1].flights[0], tel: 'Czech' }, { ...all[1].flights[1], route: ['ERL', 'XXX'] }] };
+const bad = {
+  ...all[1],
+  flights: [
+    { ...all[1].flights[0], tel: 'Czech' },
+    { ...all[1].flights[1], route: ['ERL', 'XXX'] },
+  ],
+};
 const e = validateScenario(bad, TEL);
 assert.ok(e.some(x => x.includes('telephony')) && e.some(x => x.includes('unknown fix XXX')), e.join('; '));
 // free text may contain anything (rendering escapes it)...
 assert.deepEqual(validateScenario({ ...all[1], name: 'CAP->KLF <test>', brief: 'Fly CAP->KLF & keep < 5 NM out' }, TEL), []);
 // ...but structure is strict: inherited names, wrong types, junk
-const r1 = all[1], f0 = r1.flights[0];
+const r1 = all[1],
+  f0 = r1.flights[0];
 for (const [what, s] of [
   ['inherited fix name', { ...r1, airways: [['CAP', 'toString']] }],
   ['inherited fix in route', { ...r1, flights: [{ ...f0, route: ['constructor', 'ERL'] }] }],
@@ -30,5 +37,6 @@ for (const [what, s] of [
   ['string radius', { ...r1, radius: '45' }],
   ['bad id', { ...r1, id: '../x' }],
   ['not an object', 42],
-]) assert.ok(validateScenario(s, TEL).length > 0, what);
+])
+  assert.ok(validateScenario(s, TEL).length > 0, what);
 console.log('ok validator: free text allowed, structure strict (inherited names, types, junk)');

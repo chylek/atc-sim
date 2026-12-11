@@ -5,29 +5,33 @@ traffic calls in, you hold SPACE (push-to-talk) and give instructions, simulated
 read back and fly them. Pilot voices come through a VHF radio effect. At the end you get a
 score and a debrief listing what was wrong.
 
-A remake of the *aPP – automatic pseudo-pilot* from the IT-BLP research project
+A remake of the _aPP – automatic pseudo-pilot_ from the IT-BLP research project
 (University of West Bohemia, ~2015).
 
-## Run
+## Play
+
+**https://chylek.github.io/atc-sim/** (GitHub Pages, deployed by CI from `main`).
+
+## Run locally
 
 Static files only, no backend. Mic access needs `localhost` or HTTPS:
 
     python3 -m http.server 8000   # then open http://localhost:8000
 
 Click **API key** and paste an OpenAI key (bring your own key). It goes only to `api.openai.com`, straight
-from the browser. By default it lives in sessionStorage (gone when the tab closes); tick *Remember on this
-device* to keep it in localStorage. **Forget key** clears both.
+from the browser. By default it lives in sessionStorage (gone when the tab closes); tick _Remember on this
+device_ to keep it in localStorage. **Forget key** clears both.
 
-Use a dedicated key: a separate OpenAI project with a low monthly budget and a *restricted* key (audio + chat
+Use a dedicated key: a separate OpenAI project with a low monthly budget and a _restricted_ key (audio + chat
 completions). Script running on the page (an XSS bug, a malicious fork you are playing on, a browser extension)
 could read the key wherever it is stored; the budget caps the damage and the key can be revoked.
 
-| step | model |
-|---|---|
-| speech → text | `gpt-transcribe`, prompt-biased with callsigns and fixes |
-| understanding (drives the pilot) | `gpt-5.4-mini`, reasoning off, ~0.8 s, structured output |
-| phraseology grading for the debrief | `gpt-6.2-sol`, runs in parallel, ~2–3 s |
-| pilot voice | `gpt-4o-mini-tts`, accent per airline |
+| step                                | model                                                    |
+| ----------------------------------- | -------------------------------------------------------- |
+| speech → text                       | `gpt-transcribe`, prompt-biased with callsigns and fixes |
+| understanding (drives the pilot)    | `gpt-5.4-mini`, reasoning off, ~0.8 s, structured output |
+| phraseology grading for the debrief | `gpt-6.2-sol`, runs in parallel, ~2–3 s                  |
+| pilot voice                         | `gpt-4o-mini-tts`, accent per airline                    |
 
 No mic? Type transmissions into the text box instead.
 
@@ -35,12 +39,12 @@ No mic? Type transmissions into the text box instead.
 
 Pick one from the header (`?s=<id>` in the URL also works).
 
-| id | level | what it trains |
-|---|---|---|
-| `rose0` | intro | three well-spaced aircraft: the call / radar contact / level change / transfer flow |
-| `rose1` | medium | star of airways through CAP, two set-up conflicts over the hub |
-| `luna2` | medium | grid of four airways, conflicts at three different crossings plus an overtake |
-| `tera3` | hard | arrival funnel: descend early, space everyone ≥5 NM at one exit fix, a departure climbing against the flow |
+| id      | level  | what it trains                                                                                             |
+| ------- | ------ | ---------------------------------------------------------------------------------------------------------- |
+| `rose0` | intro  | three well-spaced aircraft: the call / radar contact / level change / transfer flow                        |
+| `rose1` | medium | star of airways through CAP, two set-up conflicts over the hub                                             |
+| `luna2` | medium | grid of four airways, conflicts at three different crossings plus an overtake                              |
+| `tera3` | hard   | arrival funnel: descend early, space everyone ≥5 NM at one exit fix, a departure climbing against the flow |
 
 A scenario is one JS file in `scenarios/` (fixes, airways, flights) listed in `scenarios/index.js`.
 `node test/scenarios.test.mjs` checks fixes, telephony (against `scenarios/telephony.js`, taken from FAA
@@ -119,9 +123,21 @@ procedures. Phraseology feedback comes from a language model and can be wrong.
 
 ## Credits
 
-Remake of the *aPP – automatic pseudo-pilot* demonstrator from the IT-BLP project (University of West Bohemia,
+Remake of the _aPP – automatic pseudo-pilot_ demonstrator from the IT-BLP project (University of West Bohemia,
 2015). The ROSE sector layout follows that demonstrator's radar screen. This code is a new implementation.
 
 ## License
 
 MIT, see [LICENSE](LICENSE).
+
+## Development
+
+    npm ci          # only dev dependency: Biome (lint + format)
+    npm run lint    # biome ci . (what CI runs)
+    npm run format  # apply formatting
+    npm test        # sim + scenario tests (no API key needed)
+
+`test/nlu-live.mjs`, `test/ptt-e2e.cjs` and `test/scenarios-e2e.cjs` hit the real OpenAI API and are run by hand.
+CI (`.github/workflows/ci.yml`) runs lint and tests on every push and PR, and deploys `main` to GitHub Pages.
+A new runtime file must be added to the copy step there. Scenario files are excluded from formatting so they stay
+one flight per line.

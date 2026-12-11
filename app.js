@@ -1,13 +1,33 @@
 // UI glue: radar scope, strips, push-to-talk, radio queue, debrief.
 import BUILTIN from './scenarios/index.js';
 import TEL from './scenarios/telephony.js';
-import { Game, initialCall, spokenCs, spell, vs, dist, brg, mismatches, validateScenario, playthrough } from './sim.js';
-import { MODELS, transcribe, understand, speak, playRadio, audio, micStart, micStop, getKey, setKey, forgetKey, keyRemembered, generateScenario } from './speech.js';
+import { brg, dist, Game, initialCall, mismatches, playthrough, spell, spokenCs, validateScenario, vs } from './sim.js';
+import {
+  audio,
+  forgetKey,
+  generateScenario,
+  getKey,
+  keyRemembered,
+  MODELS,
+  micStart,
+  micStop,
+  playRadio,
+  setKey,
+  speak,
+  transcribe,
+  understand,
+} from './speech.js';
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`); // scenario files and transcripts are untrusted
 const q = new URLSearchParams(location.search);
-const loadCustom = () => { try { return JSON.parse(localStorage.getItem('atc.custom') || '[]'); } catch { return []; } };
+const loadCustom = () => {
+  try {
+    return JSON.parse(localStorage.getItem('atc.custom') || '[]');
+  } catch {
+    return [];
+  }
+};
 const saveCustom = list => localStorage.setItem('atc.custom', JSON.stringify(list));
 const SCENARIOS = [...BUILTIN, ...loadCustom().filter(c => !validateScenario(c, TEL).length)]; // skip anything corrupted in storage
 const scenario = SCENARIOS.find(s => s.id === (q.get('s') || localStorage.getItem('atc.scenario'))) || SCENARIOS[0];
@@ -15,10 +35,19 @@ localStorage.setItem('atc.scenario', scenario.id);
 const game = new Game(scenario);
 const sc = game.sc;
 if (q.has('errors')) game.errRate = +q.get('errors'); // ?errors=0.5: share of misheard instructions (default 0.15)
-let speed = 1, timer = null, over = false, keying = false, keyT = 0;
+let speed = 1,
+  timer = null,
+  over = false,
+  keying = false,
+  keyT = 0;
 
-$('#scn').innerHTML = SCENARIOS.map(s => `<option value="${esc(s.id)}" ${s === scenario ? 'selected' : ''}>${s.custom ? '★ ' : ''}${esc(s.name)} · ${esc(s.level)}</option>`).join('');
-$('#scn').onchange = e => { q.set('s', e.target.value); location.search = q; }; // fresh game for the new scenario
+$('#scn').innerHTML = SCENARIOS.map(
+  s => `<option value="${esc(s.id)}" ${s === scenario ? 'selected' : ''}>${s.custom ? '★ ' : ''}${esc(s.name)} · ${esc(s.level)}</option>`,
+).join('');
+$('#scn').onchange = e => {
+  q.set('s', e.target.value);
+  location.search = q;
+}; // fresh game for the new scenario
 $('#brief').textContent = sc.brief;
 
 // ---------- log ----------
@@ -35,7 +64,12 @@ const queue = [];
 let radioBusy = false;
 let holdUntil = 0; // after a controller transmission, other pilots wait for the addressed one's reply
 function pilotSays(ac, text, urgent = false, call = false) {
-  const bytes = getKey() ? speak(text, ac.voice, ac.accent).catch(e => (log('sys', 'TTS', e.message), null)) : Promise.resolve(null);
+  const bytes = getKey()
+    ? speak(text, ac.voice, ac.accent).catch(e => {
+        log('sys', 'TTS', e.message);
+        return null;
+      })
+    : Promise.resolve(null);
   if (urgent) holdUntil = 0;
   queue[urgent ? 'unshift' : 'push']({ ac, text, bytes, call }); // replies jump ahead of queued initial calls
   pump();
@@ -48,11 +82,13 @@ async function pump() {
     const { ac, text, bytes, call } = queue.shift();
     if (call && ac.talked) continue; // controller already spoke to it while its initial call waited: drop it
     const b = await bytes; // show the transmission when its audio is ready, not before
-    $('#rx').textContent = `◀ ${ac.cs}`; $('#rx').classList.add('live');
+    $('#rx').textContent = `◀ ${ac.cs}`;
+    $('#rx').classList.add('live');
     log('', ac.cs, text);
     if (b) await playRadio(b).catch(e => log('sys', 'audio', e.message));
     else await new Promise(r => setTimeout(r, 1500));
-    $('#rx').textContent = 'Frequency quiet'; $('#rx').classList.remove('live');
+    $('#rx').textContent = 'Frequency quiet';
+    $('#rx').classList.remove('live');
     await new Promise(r => setTimeout(r, 400));
   }
   radioBusy = false;
@@ -64,12 +100,20 @@ const onFreq = () => game.acs.filter(a => a.called && !a.handedOff);
 
 function asrPrompt() {
   const t = onFreq();
-  return `${sc.station}. ${t.map(a => `${spokenCs(a)} (${a.cs})`).join(', ')}. Fixes ${Object.keys(sc.fixes).map(f => `${f} ${spell(f)}`).join(', ')}. `
-    + 'Descend flight level one five zero. Turn left heading two seven zero. Direct KLF. Contact Prague Radar one two seven decimal one two five. Radar contact. Niner.';
+  return (
+    `${sc.station}. ${t.map(a => `${spokenCs(a)} (${a.cs})`).join(', ')}. Fixes ${Object.keys(sc.fixes)
+      .map(f => `${f} ${spell(f)}`)
+      .join(', ')}. ` +
+    'Descend flight level one five zero. Turn left heading two seven zero. Direct KLF. Contact Prague Radar one two seven decimal one two five. Radar contact. Niner.'
+  );
 }
 
 async function controllerSaid(text) {
-  try { await respond(text); } finally { holdUntil = 0; } // release the frequency even if nobody answers
+  try {
+    await respond(text);
+  } finally {
+    holdUntil = 0;
+  } // release the frequency even if nobody answers
 }
 async function respond(text) {
   if (!text || over) return;
@@ -77,11 +121,25 @@ async function respond(text) {
   const traffic = onFreq().map(a => ({ ...a, spoken: spokenCs(a) }));
   let res;
   const judged = understand(text, traffic, sc, MODELS.judge); // slower, better phraseology grading, doesn't block the pilot
-  try { res = await understand(text, traffic, sc); } catch (e) { return log('sys', 'NLU', e.message); }
+  try {
+    res = await understand(text, traffic, sc);
+  } catch (e) {
+    return log('sys', 'NLU', e.message);
+  }
   const tx = { t: game.t, text, ...res };
   game.transmissions.push(tx);
-  const grading = judged.then(j => { tx.issues = j.issues; tx.standard = j.standard; }, () => {}) // judge failed: keep the fast model's notes
-    .finally(() => { tx.issues.forEach(i => game.penalise(`phraseology: ${i}`, -5)); judging.delete(grading); });
+  const grading = judged
+    .then(
+      j => {
+        tx.issues = j.issues;
+        tx.standard = j.standard;
+      },
+      () => {},
+    ) // judge failed: keep the fast model's notes
+    .finally(() => {
+      for (const i of tx.issues) game.penalise(`phraseology: ${i}`, -5);
+      judging.delete(grading);
+    });
   judging.add(grading);
   const ac = game.acs.find(a => a.cs === res.callsign && !a.handedOff);
   if (ac) ac.talked = true; // judge's snapshot (taken above) still says "first reply" for this one
@@ -98,16 +156,25 @@ async function respond(text) {
 async function pttDown() {
   if (keying || over) return;
   if (!getKey()) return openKeyDlg();
-  keying = true; keyT = performance.now();
-  $('#ptt').classList.add('rec'); $('#ptt').textContent = '● Transmitting…';
+  keying = true;
+  keyT = performance.now();
+  $('#ptt').classList.add('rec');
+  $('#ptt').textContent = '● Transmitting…';
   audio().resume();
-  try { await micStart(); } catch (e) { keying = false; pttUi(); return log('sys', 'mic', e.message); }
+  try {
+    await micStart();
+  } catch (e) {
+    keying = false;
+    pttUi();
+    return log('sys', 'mic', e.message);
+  }
 }
 async function pttUp() {
   if (!keying) return;
   const blob = await micStop();
   const short = performance.now() - keyT < 400;
-  keying = false; pttUi();
+  keying = false;
+  pttUi();
   if (!blob || short) return;
   holdUntil = performance.now() + 6000;
   $('#heard').textContent = 'recognising…';
@@ -115,20 +182,41 @@ async function pttUp() {
     const text = await transcribe(blob, asrPrompt());
     $('#heard').textContent = text || '(nothing heard)';
     controllerSaid(text);
-  } catch (e) { holdUntil = 0; $('#heard').textContent = '–'; log('sys', 'ASR', e.message); }
+  } catch (e) {
+    holdUntil = 0;
+    $('#heard').textContent = '–';
+    log('sys', 'ASR', e.message);
+  }
 }
-const pttUi = () => { $('#ptt').classList.remove('rec'); $('#ptt').textContent = '🎙 Hold to talk (SPACE)'; };
+const pttUi = () => {
+  $('#ptt').classList.remove('rec');
+  $('#ptt').textContent = '🎙 Hold to talk (SPACE)';
+};
 const typing = () => document.activeElement?.tagName === 'INPUT';
-addEventListener('keydown', e => { if (e.code === 'Space' && !e.repeat && !typing()) { e.preventDefault(); pttDown(); } });
-addEventListener('keyup', e => { if (e.code === 'Space' && !typing()) { e.preventDefault(); pttUp(); } });
-$('#ptt').addEventListener('pointerdown', e => { e.preventDefault(); pttDown(); });
-['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => $('#ptt').addEventListener(ev, pttUp));
+addEventListener('keydown', e => {
+  if (e.code === 'Space' && !e.repeat && !typing()) {
+    e.preventDefault();
+    pttDown();
+  }
+});
+addEventListener('keyup', e => {
+  if (e.code === 'Space' && !typing()) {
+    e.preventDefault();
+    pttUp();
+  }
+});
+$('#ptt').addEventListener('pointerdown', e => {
+  e.preventDefault();
+  pttDown();
+});
+for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) $('#ptt').addEventListener(ev, pttUp);
 $('#typed').addEventListener('keydown', e => {
   if (e.key !== 'Enter') return;
   if (!getKey()) return openKeyDlg();
   audio().resume();
   holdUntil = performance.now() + 6000;
-  controllerSaid(e.target.value.trim()); e.target.value = '';
+  controllerSaid(e.target.value.trim());
+  e.target.value = '';
 });
 
 // ---------- sim loop ----------
@@ -137,7 +225,12 @@ function tick() {
     if (e.type === 'call') pilotSays(e.ac, initialCall(e.ac, sc), false, true);
     if (e.type === 'stca') log('sys', 'STCA', `${e.a.cs} / ${e.b.cs} predicted to lose separation within 2 min`);
     if (e.type === 'conflict') log('sys', '⚠', `separation lost ${e.a.cs} / ${e.b.cs} (−100)`);
-    if (e.type === 'exit') log('sys', '→', `${e.ac.cs} left the sector: ${e.result.pts} pts${e.result.items.length ? ' — ' + e.result.items.map(i => i[0]).join(', ') : ''}`);
+    if (e.type === 'exit')
+      log(
+        'sys',
+        '→',
+        `${e.ac.cs} left the sector: ${e.result.pts} pts${e.result.items.length ? ` — ${e.result.items.map(i => i[0]).join(', ')}` : ''}`,
+      );
   }
   $('#clock').textContent = clock();
   $('#score').textContent = game.score;
@@ -146,57 +239,112 @@ function tick() {
   if (game.finished) end();
 }
 function run(on) {
-  clearInterval(timer); timer = null;
+  clearInterval(timer);
+  timer = null;
   if (on) timer = setInterval(tick, 1000 / speed);
-  $('#start').textContent = on ? 'Pause' : (game.t ? 'Resume' : 'Start');
+  $('#start').textContent = on ? 'Pause' : game.t ? 'Resume' : 'Start';
 }
-$('#start').onclick = () => { if (over) return; if (!getKey()) openKeyDlg(); audio().resume(); run(!timer); };
-document.querySelectorAll('[data-speed]').forEach(b => b.onclick = () => {
-  speed = +b.dataset.speed;
-  document.querySelectorAll('[data-speed]').forEach(x => x.classList.toggle('on', x === b));
-  if (timer) run(true);
-});
+$('#start').onclick = () => {
+  if (over) return;
+  if (!getKey()) openKeyDlg();
+  audio().resume();
+  run(!timer);
+};
+for (const b of document.querySelectorAll('[data-speed]')) {
+  b.onclick = () => {
+    speed = +b.dataset.speed;
+    for (const x of document.querySelectorAll('[data-speed]')) x.classList.toggle('on', x === b);
+    if (timer) run(true);
+  };
+}
 $('#end').onclick = () => end();
 
 // ---------- strips ----------
 function strips() {
   const live = new Map(game.acs.map(a => [a.cs, a]));
   const done = new Map(game.results.map(r => [r.cs, r]));
-  $('#strips').innerHTML = sc.flights.map(f => {
-    const a = live.get(f.cs), r = done.get(f.cs);
-    const st = r ? `${r.pts} pts` : !a ? `in ${Math.max(0, Math.round(f.t - game.t))} s` : a.handedOff ? 'transferred' : a.called ? 'on frequency' : 'inbound';
-    const conflict = a && [...game.conflicts].some(k => k.split('/').includes(f.cs));
-    return `<div class="strip ${r ? 'gone' : a?.called ? 'active' : ''} ${conflict ? 'conflict' : ''}">
+  $('#strips').innerHTML = sc.flights
+    .map(f => {
+      const a = live.get(f.cs),
+        r = done.get(f.cs);
+      const st = r
+        ? `${r.pts} pts`
+        : !a
+          ? `in ${Math.max(0, Math.round(f.t - game.t))} s`
+          : a.handedOff
+            ? 'transferred'
+            : a.called
+              ? 'on frequency'
+              : 'inbound';
+      const conflict = a && [...game.conflicts].some(k => k.split('/').includes(f.cs));
+      return `<div class="strip ${r ? 'gone' : a?.called ? 'active' : ''} ${conflict ? 'conflict' : ''}">
       <span><b>${esc(f.cs)}</b> ${esc(f.type)} · ${esc(f.route.join(' '))}</span><span class="mono">FL${String(f.fl).padStart(3, '0')}→<b>${String(f.exitFl).padStart(3, '0')}</b></span>
       <span style="color:var(--dim)">${esc(f.next[0])} ${esc(f.next[1])}</span><span>${st}</span></div>`;
-  }).join('');
+    })
+    .join('');
 }
 
 // ---------- radar ----------
-const cv = $('#radar'), g2 = cv.getContext('2d');
+const cv = $('#radar'),
+  g2 = cv.getContext('2d');
 function draw() {
-  const W = cv.clientWidth, H = cv.clientHeight, dpr = devicePixelRatio || 1;
-  if (cv.width !== W * dpr || cv.height !== H * dpr) { cv.width = W * dpr; cv.height = H * dpr; }
+  const W = cv.clientWidth,
+    H = cv.clientHeight,
+    dpr = devicePixelRatio || 1;
+  if (cv.width !== W * dpr || cv.height !== H * dpr) {
+    cv.width = W * dpr;
+    cv.height = H * dpr;
+  }
   g2.setTransform(dpr, 0, 0, dpr, 0, 0);
-  const s = Math.min(W, H) / 2 / (sc.radius + 9), cx = W / 2, cy = H / 2;
+  const s = Math.min(W, H) / 2 / (sc.radius + 9),
+    cx = W / 2,
+    cy = H / 2;
   const P = p => [cx + p.x * s, cy - p.y * s];
-  g2.fillStyle = '#0b0f14'; g2.fillRect(0, 0, W, H);
+  g2.fillStyle = '#0b0f14';
+  g2.fillRect(0, 0, W, H);
   g2.font = '11px ui-monospace, monospace';
 
-  g2.strokeStyle = '#16202b'; g2.lineWidth = 1;
-  for (let r = 10; r < sc.radius; r += 10) { g2.beginPath(); g2.arc(cx, cy, r * s, 0, 7); g2.stroke(); }
-  g2.setLineDash([6, 6]); g2.strokeStyle = '#2d3e52';
-  g2.beginPath(); g2.arc(cx, cy, sc.radius * s, 0, 7); g2.stroke(); g2.setLineDash([]);
+  g2.strokeStyle = '#16202b';
+  g2.lineWidth = 1;
+  for (let r = 10; r < sc.radius; r += 10) {
+    g2.beginPath();
+    g2.arc(cx, cy, r * s, 0, 7);
+    g2.stroke();
+  }
+  g2.setLineDash([6, 6]);
+  g2.strokeStyle = '#2d3e52';
+  g2.beginPath();
+  g2.arc(cx, cy, sc.radius * s, 0, 7);
+  g2.stroke();
+  g2.setLineDash([]);
 
   g2.strokeStyle = '#1f3a2e';
-  for (const chain of sc.airways) { g2.beginPath(); chain.forEach((n, i) => g2[i ? 'lineTo' : 'moveTo'](...P(sc.fixes[n]))); g2.stroke(); }
+  for (const chain of sc.airways) {
+    g2.beginPath();
+    chain.forEach((n, i) => {
+      g2[i ? 'lineTo' : 'moveTo'](...P(sc.fixes[n]));
+    });
+    g2.stroke();
+  }
   for (const [n, f] of Object.entries(sc.fixes)) {
     const [x, y] = P(f);
     g2.fillStyle = g2.strokeStyle = '#4c7a62';
     g2.beginPath(); // airway fixes: triangles, other points: crosses
-    if (onAirway.has(n)) { g2.moveTo(x, y - 5); g2.lineTo(x + 4.5, y + 3); g2.lineTo(x - 4.5, y + 3); g2.closePath(); g2.fill(); }
-    else { g2.moveTo(x - 3, y); g2.lineTo(x + 3, y); g2.moveTo(x, y - 3); g2.lineTo(x, y + 3); g2.stroke(); }
-    g2.fillStyle = '#5f7f70'; g2.fillText(n, x - 9, y + 15);
+    if (onAirway.has(n)) {
+      g2.moveTo(x, y - 5);
+      g2.lineTo(x + 4.5, y + 3);
+      g2.lineTo(x - 4.5, y + 3);
+      g2.closePath();
+      g2.fill();
+    } else {
+      g2.moveTo(x - 3, y);
+      g2.lineTo(x + 3, y);
+      g2.moveTo(x, y - 3);
+      g2.lineTo(x, y + 3);
+      g2.stroke();
+    }
+    g2.fillStyle = '#5f7f70';
+    g2.fillText(n, x - 9, y + 15);
   }
 
   const vec = +$('#vec').value;
@@ -208,13 +356,24 @@ function draw() {
     const col = conf.has(a.cs) ? '#f85149' : stca.has(a.cs) ? '#f0883e' : a.handedOff ? '#3b6ea8' : a.called ? '#e6edf3' : '#5b6673';
     const [x, y] = P(a);
     g2.fillStyle = g2.strokeStyle = col;
-    for (const t of a.trail) { const [tx, ty] = P(t); g2.fillRect(tx - 1, ty - 1, 2, 2); }
+    for (const t of a.trail) {
+      const [tx, ty] = P(t);
+      g2.fillRect(tx - 1, ty - 1, 2, 2);
+    }
     g2.strokeRect(x - 3.5, y - 3.5, 7, 7);
     if (vec) {
-      const d = a.spd / 60 * vec, h = a.hdg * Math.PI / 180;
-      g2.beginPath(); g2.moveTo(x, y); g2.lineTo(x + Math.sin(h) * d * s, y - Math.cos(h) * d * s); g2.stroke();
+      const d = (a.spd / 60) * vec,
+        h = (a.hdg * Math.PI) / 180;
+      g2.beginPath();
+      g2.moveTo(x, y);
+      g2.lineTo(x + Math.sin(h) * d * s, y - Math.cos(h) * d * s);
+      g2.stroke();
     }
-    if (conf.has(a.cs)) { g2.beginPath(); g2.arc(x, y, 2.5 * s, 0, 7); g2.stroke(); }
+    if (conf.has(a.cs)) {
+      g2.beginPath();
+      g2.arc(x, y, 2.5 * s, 0, 7);
+      g2.stroke();
+    }
     // label: callsign / FL trend CFL XFL / GS÷10 next-fix-or-heading assigned-speed; extended on hover or tap
     const ext = hover === a || pinned.has(a.cs);
     const trend = ['↓', '=', '↑'][vs(a) + 1];
@@ -228,16 +387,26 @@ function draw() {
     if (ext) lines.push([`A${a.sq} SFL${fl3(a.tgtAlt / 100)} HDG${fl3(a.hdg)} IAS${Math.round(a.spd)}`, '#8b949e']);
     const mm = a.called && !a.handedOff ? mismatches(a) : []; // CLAM-style Mode S check: selected ≠ cleared
     if (mm.length) lines.push([`⚠ ${mm.join(' ')}`, '#d29922']);
-    lines.forEach(([l, c], i) => { g2.fillStyle = c; g2.fillText(l, x + 9, y - 12 + i * 12); });
+    lines.forEach(([l, c], i) => {
+      g2.fillStyle = c;
+      g2.fillText(l, x + 9, y - 12 + i * 12);
+    });
   }
 
   // range/bearing lines
   g2.strokeStyle = g2.fillStyle = '#e3b341';
   rbls = rbls.filter(l => l.every(e => e.cs == null || game.acs.some(a => a.cs === e.cs)));
   for (const [p, q] of rbls.concat(rblStart && mouse ? [[rblStart, toNm(mouse)]] : [])) {
-    const A = endPos(p), B = endPos(q);
-    const [x1, y1] = P(A), [x2, y2] = P(B);
-    g2.setLineDash([4, 3]); g2.beginPath(); g2.moveTo(x1, y1); g2.lineTo(x2, y2); g2.stroke(); g2.setLineDash([]);
+    const A = endPos(p),
+      B = endPos(q);
+    const [x1, y1] = P(A),
+      [x2, y2] = P(B);
+    g2.setLineDash([4, 3]);
+    g2.beginPath();
+    g2.moveTo(x1, y1);
+    g2.lineTo(x2, y2);
+    g2.stroke();
+    g2.setLineDash([]);
     g2.fillText(`${dist(A, B).toFixed(1)} NM ${fl3(brg(A, B))}°`, (x1 + x2) / 2 + 6, (y1 + y2) / 2 - 6);
   }
   requestAnimationFrame(draw);
@@ -248,39 +417,77 @@ const onAirway = new Set(sc.airways.flat());
 
 // ---------- radar interaction: hover/tap = extended label, Measure = range/bearing line ----------
 const fl3 = n => String(Math.round(n) || (n === 0 ? 0 : 360)).padStart(3, '0');
-let view = { s: 1, cx: 0, cy: 0 }, mouse = null, measuring = false, rblStart = null, rbls = [];
+let view = { s: 1, cx: 0, cy: 0 },
+  mouse = null,
+  measuring = false,
+  rblStart = null,
+  rbls = [];
 const pinned = new Set();
 const toNm = ([px, py]) => ({ x: (px - view.cx) / view.s, y: (view.cy - py) / view.s });
 const nearestAc = m => {
   if (!m) return null;
-  let best = null, bd = 14;
-  for (const a of game.acs) { const d = Math.hypot(view.cx + a.x * view.s - m[0], view.cy - a.y * view.s - m[1]); if (d < bd) { bd = d; best = a; } }
+  let best = null,
+    bd = 14;
+  for (const a of game.acs) {
+    const d = Math.hypot(view.cx + a.x * view.s - m[0], view.cy - a.y * view.s - m[1]);
+    if (d < bd) {
+      bd = d;
+      best = a;
+    }
+  }
   return best;
 };
-const endPos = e => e.cs != null ? game.acs.find(a => a.cs === e.cs) : e; // an end snapped to an aircraft follows it
-const canvasXY = e => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
-cv.addEventListener('pointermove', e => { mouse = canvasXY(e); });
-cv.addEventListener('pointerleave', () => { mouse = null; });
-cv.addEventListener('click', e => {
-  const m = canvasXY(e), ac = nearestAc(m);
-  if (!measuring) { if (ac) pinned.has(ac.cs) ? pinned.delete(ac.cs) : pinned.add(ac.cs); return; }
-  const end = ac ? { cs: ac.cs } : toNm(m);
-  if (!rblStart) rblStart = end; else { rbls.push([rblStart, end]); rblStart = null; }
+const endPos = e => (e.cs != null ? game.acs.find(a => a.cs === e.cs) : e); // an end snapped to an aircraft follows it
+const canvasXY = e => {
+  const r = cv.getBoundingClientRect();
+  return [e.clientX - r.left, e.clientY - r.top];
+};
+cv.addEventListener('pointermove', e => {
+  mouse = canvasXY(e);
 });
-const setMeasuring = on => { measuring = on; rblStart = null; $('#measure').classList.toggle('on', on); };
+cv.addEventListener('pointerleave', () => {
+  mouse = null;
+});
+cv.addEventListener('click', e => {
+  const m = canvasXY(e),
+    ac = nearestAc(m);
+  if (!measuring) {
+    if (ac) pinned.has(ac.cs) ? pinned.delete(ac.cs) : pinned.add(ac.cs);
+    return;
+  }
+  const end = ac ? { cs: ac.cs } : toNm(m);
+  if (!rblStart) rblStart = end;
+  else {
+    rbls.push([rblStart, end]);
+    rblStart = null;
+  }
+});
+const setMeasuring = on => {
+  measuring = on;
+  rblStart = null;
+  $('#measure').classList.toggle('on', on);
+};
 $('#measure').onclick = () => setMeasuring(!measuring);
-$('#clearRbl').onclick = () => { rbls = []; setMeasuring(false); };
-addEventListener('keydown', e => { if (e.key === 'Escape') setMeasuring(false); });
+$('#clearRbl').onclick = () => {
+  rbls = [];
+  setMeasuring(false);
+};
+addEventListener('keydown', e => {
+  if (e.key === 'Escape') setMeasuring(false);
+});
 
 // ---------- debrief ----------
 async function end() {
   if (over) return;
-  over = true; run(false);
+  over = true;
+  run(false);
   await Promise.allSettled([...judging]);
-  const sc0 = game.score, max = game.maxScore, pct = Math.max(0, Math.round(sc0 / max * 100));
+  const sc0 = game.score,
+    max = game.maxScore,
+    pct = Math.max(0, Math.round((sc0 / max) * 100));
   const stars = pct >= 90 ? '★★★' : pct >= 70 ? '★★☆' : pct >= 40 ? '★☆☆' : '☆☆☆';
-  const best = Math.max(sc0, +(localStorage.getItem('atc.best.' + sc.name) ?? -Infinity));
-  localStorage.setItem('atc.best.' + sc.name, best);
+  const best = Math.max(sc0, +(localStorage.getItem(`atc.best.${sc.name}`) ?? -Infinity));
+  localStorage.setItem(`atc.best.${sc.name}`, best);
   const unfinished = game.acs.map(a => a.cs).concat(game.pending.map(f => f.cs));
   const pts = p => `<td class="${p < 0 ? 'pts-neg' : 'pts-pos'} mono">${p > 0 ? '+' : ''}${p}</td>`;
   const bad = game.transmissions.filter(t => t.issues.length);
@@ -289,10 +496,15 @@ async function end() {
     <div class="big">${sc0} <span style="font-size:1rem;color:var(--dim)">/ ${max} · ${pct}% · best ${best}</span> ${stars}</div>
     <h3>Flights</h3><table>${game.results.map(r => `<tr><td><b>${esc(r.cs)}</b></td>${pts(r.pts)}<td>${r.items.map(i => `${esc(i[0])} (${i[1]})`).join('<br>') || 'clean hand-off at the right level'}</td></tr>`).join('')}
       ${unfinished.map(cs => `<tr><td><b>${esc(cs)}</b></td><td class="mono">0</td><td>still in the sector when the exercise ended</td></tr>`).join('')}</table>
-    <h3>Events</h3><table>${game.penalties.filter(p => !p.text.startsWith('phraseology')).map(p => `<tr><td class="mono">${fmt(p.t)}</td>${pts(p.pts)}<td>${esc(p.text)}</td></tr>`).join('') || '<tr><td>none</td></tr>'}</table>
+    <h3>Events</h3><table>${
+      game.penalties
+        .filter(p => !p.text.startsWith('phraseology'))
+        .map(p => `<tr><td class="mono">${fmt(p.t)}</td>${pts(p.pts)}<td>${esc(p.text)}</td></tr>`)
+        .join('') || '<tr><td>none</td></tr>'
+    }</table>
     <h3>Phraseology (${game.transmissions.length - bad.length}/${game.transmissions.length} transmissions clean, −5 per issue)</h3>
     <table>${bad.map(t => `<tr><td class="mono">${fmt(t.t)}</td><td>“${esc(t.text)}”<br><span style="color:var(--warn)">${t.issues.map(esc).join('<br>')}</span>${t.standard ? `<br><span style="color:var(--acc)">✓ ${esc(t.standard)}</span>` : ''}</td></tr>`).join('') || '<tr><td>no issues</td></tr>'}</table>
-    <p><button id="again">Play again</button> <button id="debriefClose">Close</button></p>`;
+    <p><button type="button" id="again">Play again</button> <button type="button" id="debriefClose">Close</button></p>`;
   $('#again').onclick = () => location.reload(); // no inline handlers: the CSP forbids them
   $('#debriefClose').onclick = () => $('#debrief').close();
   $('#debrief').showModal();
@@ -300,8 +512,13 @@ async function end() {
 const fmt = t => `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
 
 // ---------- scenarios: generate / import / export / delete ----------
-const playScenario = id => { q.set('s', id); location.search = q; };
-const status = t => { $('#genStatus').textContent = t; };
+const playScenario = id => {
+  q.set('s', id);
+  location.search = q;
+};
+const status = t => {
+  $('#genStatus').textContent = t;
+};
 // Checks a candidate; returns problems or '' if it is fine to keep.
 function check(s) {
   const err = validateScenario(s, TEL);
@@ -309,11 +526,15 @@ function check(s) {
   const p = playthrough(s);
   return p.finished ? '' : 'left alone, it did not finish within 40 minutes (routes too long or flights too slow)';
 }
-$('#scnTools').onclick = () => { $('#scnDelete').disabled = !scenario.custom; $('#scnDlg').showModal(); };
+$('#scnTools').onclick = () => {
+  $('#scnDelete').disabled = !scenario.custom;
+  $('#scnDlg').showModal();
+};
 $('#scnClose').onclick = () => $('#scnDlg').close();
 $('#genGo').onclick = async () => {
   if (!getKey()) return openKeyDlg();
-  const req = $('#genReq').value.trim(), level = $('#genLevel').value;
+  const req = $('#genReq').value.trim(),
+    level = $('#genLevel').value;
   $('#genGo').disabled = true;
   let feedback = '';
   try {
@@ -321,15 +542,21 @@ $('#genGo').onclick = async () => {
       status(`generating${attempt > 1 ? ' (fixing problems)' : ''}… about a minute`);
       const s = await generateScenario(req, level, TEL, feedback);
       feedback = check(s);
-      if (feedback) { status(`attempt ${attempt} rejected:\n${feedback}`); continue; }
+      if (feedback) {
+        status(`attempt ${attempt} rejected:\n${feedback}`);
+        continue;
+      }
       const p = playthrough(s);
       saveCustom([...loadCustom(), s]);
       status(`✓ ${s.name}: ${s.flights.length} flights, ~${p.minutes} min at ×1, ${p.conflicts} conflicts if left alone. Starting…`);
       return setTimeout(() => playScenario(s.id), 1500);
     }
     status(`gave up after 2 attempts:\n${feedback}`);
-  } catch (e) { status(`error: ${e.message}`); }
-  finally { $('#genGo').disabled = false; }
+  } catch (e) {
+    status(`error: ${e.message}`);
+  } finally {
+    $('#genGo').disabled = false;
+  }
 };
 $('#scnExport').onclick = () => {
   const { custom, ...s } = scenario;
@@ -337,14 +564,19 @@ $('#scnExport').onclick = () => {
     href: URL.createObjectURL(new Blob([JSON.stringify(s, null, 2)], { type: 'application/json' })),
     download: `${s.id}-${s.name.replace(/\W+/g, '_')}.json`,
   });
-  a.click(); URL.revokeObjectURL(a.href);
+  a.click();
+  URL.revokeObjectURL(a.href);
 };
 $('#scnImportBtn').onclick = () => $('#scnImport').click();
 $('#scnImport').onchange = async e => {
   const file = e.target.files[0];
   if (!file) return;
   let s;
-  try { s = JSON.parse(await file.text()); } catch { return status('import: not valid JSON'); }
+  try {
+    s = JSON.parse(await file.text());
+  } catch {
+    return status('import: not valid JSON');
+  }
   const problems = check(s);
   if (problems) return status(`import rejected:\n${problems}`);
   if (SCENARIOS.some(x => x.id === s.id)) s.id = `c${Date.now().toString(36)}`; // never shadow a built-in or another import
@@ -360,10 +592,27 @@ $('#scnDelete').onclick = () => {
 };
 
 // ---------- settings ----------
-function openKeyDlg() { keyUi(); $('#keyDlg').showModal(); }
-const keyUi = () => { $('#keyIn').value = getKey(); $('#keyRemember').checked = keyRemembered(); $('#keyState').textContent = !getKey() ? 'No key set.' : keyRemembered() ? 'Key saved on this device.' : 'Key kept until this tab closes.'; };
+function openKeyDlg() {
+  keyUi();
+  $('#keyDlg').showModal();
+}
+const keyUi = () => {
+  $('#keyIn').value = getKey();
+  $('#keyRemember').checked = keyRemembered();
+  $('#keyState').textContent = !getKey()
+    ? 'No key set.'
+    : keyRemembered()
+      ? 'Key saved on this device.'
+      : 'Key kept until this tab closes.';
+};
 $('#settings').onclick = () => openKeyDlg();
-$('#keySave').onclick = () => { setKey($('#keyIn').value, $('#keyRemember').checked); $('#keyDlg').close(); };
-$('#keyForget').onclick = () => { forgetKey(); keyUi(); };
+$('#keySave').onclick = () => {
+  setKey($('#keyIn').value, $('#keyRemember').checked);
+  $('#keyDlg').close();
+};
+$('#keyForget').onclick = () => {
+  forgetKey();
+  keyUi();
+};
 $('#keyClose').onclick = () => $('#keyDlg').close();
 strips();

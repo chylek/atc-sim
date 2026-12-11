@@ -1,7 +1,7 @@
 // Scenario dialog end-to-end: generate (real API, ~1 min), play, export, delete, re-import.
 // OPENAI_API_KEY=... PW=<playwright-core> CHROME=/usr/bin/google-chrome node test/scenarios-e2e.cjs [url]
 const { chromium } = require(process.env.PW || 'playwright-core');
-const fs = require('fs');
+const fs = require('node:fs');
 (async () => {
   const b = await chromium.launch({ executablePath: process.env.CHROME || undefined });
   const p = await b.newPage({ acceptDownloads: true });
@@ -21,7 +21,8 @@ const fs = require('fs');
   const strips = await p.$$eval('.strip', s => s.length);
   await p.click('#scnTools');
   const [dl] = await Promise.all([p.waitForEvent('download'), p.click('#scnExport')]);
-  const file = '/tmp/atc-export.json'; await dl.saveAs(file);
+  const file = '/tmp/atc-export.json';
+  await dl.saveAs(file);
   const exported = JSON.parse(fs.readFileSync(file, 'utf8'));
   console.log('exported', exported.name, exported.flights.length, 'flights; strips shown', strips);
   await p.click('#scnDelete');
@@ -33,16 +34,25 @@ const fs = require('fs');
   console.log('after import:', await p.$eval('#scn', s => s.selectedOptions[0].textContent));
   // markup in free text is allowed but must render as text, never run
   const evil = { ...exported, id: 'evil', name: '<img src=x onerror=window.__xss=1>', brief: 'CAP->KLF <b>bold?</b>' };
-  evil.flights = evil.flights.map((f, i) => i ? f : { ...f, accent: '<svg onload=window.__xss=2>', next: ['<img src=x onerror=window.__xss=3>', f.next[1]] });
+  evil.flights = evil.flights.map((f, i) =>
+    i ? f : { ...f, accent: '<svg onload=window.__xss=2>', next: ['<img src=x onerror=window.__xss=3>', f.next[1]] },
+  );
   fs.writeFileSync('/tmp/atc-evil.json', JSON.stringify(evil));
   await p.click('#scnTools');
   await p.setInputFiles('#scnImport', '/tmp/atc-evil.json');
   await p.waitForURL(/s=evil/);
   await p.waitForTimeout(1000);
-  console.log('evil import: option =', JSON.stringify(await p.$eval('#scn', s => s.selectedOptions[0].textContent)),
-    '| brief =', JSON.stringify(await p.textContent('#brief')),
-    '| strip has literal <img:', await p.$eval('#strips', s => s.textContent.includes('<img')),
-    '| injected elements:', await p.$$eval('#strips img, #scn img, #brief b', x => x.length),
-    '| __xss =', await p.evaluate(() => window.__xss));
+  console.log(
+    'evil import: option =',
+    JSON.stringify(await p.$eval('#scn', s => s.selectedOptions[0].textContent)),
+    '| brief =',
+    JSON.stringify(await p.textContent('#brief')),
+    '| strip has literal <img:',
+    await p.$eval('#strips', s => s.textContent.includes('<img')),
+    '| injected elements:',
+    await p.$$eval('#strips img, #scn img, #brief b', x => x.length),
+    '| __xss =',
+    await p.evaluate(() => window.__xss),
+  );
   await b.close();
 })();

@@ -12,8 +12,14 @@ const EFFORT = { 'gpt-6.2-sol': 'low' };
 const KEY = 'atc.openaiKey';
 export const getKey = () => globalThis.sessionStorage?.getItem(KEY) || localStorage.getItem(KEY) || '';
 export const keyRemembered = () => !!localStorage.getItem(KEY);
-export const forgetKey = () => { globalThis.sessionStorage?.removeItem(KEY); localStorage.removeItem(KEY); };
-export const setKey = (k, remember) => { forgetKey(); if (k.trim()) (remember ? localStorage : sessionStorage).setItem(KEY, k.trim()); };
+export const forgetKey = () => {
+  globalThis.sessionStorage?.removeItem(KEY);
+  localStorage.removeItem(KEY);
+};
+export const setKey = (k, remember) => {
+  forgetKey();
+  if (k.trim()) (remember ? localStorage : sessionStorage).setItem(KEY, k.trim());
+};
 
 async function post(path, body) {
   const r = await fetch(API + path, {
@@ -35,16 +41,36 @@ export async function transcribe(blob, prompt) {
   return (await (await post('/audio/transcriptions', fd)).json()).text.trim();
 }
 
-const KINDS = ['heading', 'turn_left', 'turn_right', 'climb', 'descend', 'maintain_level', 'speed', 'resume_speed',
-  'direct', 'resume_navigation', 'contact', 'radar_contact', 'say_level', 'say_heading', 'other'];
+const KINDS = [
+  'heading',
+  'turn_left',
+  'turn_right',
+  'climb',
+  'descend',
+  'maintain_level',
+  'speed',
+  'resume_speed',
+  'direct',
+  'resume_navigation',
+  'contact',
+  'radar_contact',
+  'say_level',
+  'say_heading',
+  'other',
+];
 
 const SCHEMA = {
-  type: 'object', additionalProperties: false, required: ['callsign', 'instructions', 'issues', 'standard'],
+  type: 'object',
+  additionalProperties: false,
+  required: ['callsign', 'instructions', 'issues', 'standard'],
   properties: {
     callsign: { type: ['string', 'null'], description: 'ICAO callsign from the traffic list, or null if it cannot be determined' },
     instructions: {
-      type: 'array', items: {
-        type: 'object', additionalProperties: false, required: ['kind', 'value'],
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['kind', 'value'],
         properties: { kind: { type: 'string', enum: KINDS }, value: { type: 'string' } },
       },
     },
@@ -87,8 +113,12 @@ ${traffic.map(a => `- ${a.cs} (telephony "${a.spoken}"${a.talked ? '' : ', calle
 
 Transcript: "${text}"`;
   const r = await post('/chat/completions', {
-    model, reasoning_effort: EFFORT[model] ?? 'none',
-    messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: ctx }],
+    model,
+    reasoning_effort: EFFORT[model] ?? 'none',
+    messages: [
+      { role: 'system', content: SYSTEM },
+      { role: 'user', content: ctx },
+    ],
     response_format: { type: 'json_schema', json_schema: { name: 'atc', strict: true, schema: SCHEMA } },
   });
   return JSON.parse((await r.json()).choices[0].message.content);
@@ -96,7 +126,11 @@ Transcript: "${text}"`;
 
 export async function speak(text, voice, accent) {
   const r = await post('/audio/speech', {
-    model: MODELS.tts, voice, input: text, response_format: 'mp3', speed: 1.3, // ~30% shorter than the default pace
+    model: MODELS.tts,
+    voice,
+    input: text,
+    response_format: 'mp3',
+    speed: 1.3, // ~30% shorter than the default pace
     instructions: `Busy airline pilot reading back an ATC clearance on VHF radio. ${accent} accent in English. Speak FAST, like a routine readback you have said a thousand times: rapid, flat, words run together, no pauses, no careful enunciation.`,
   });
   return r.arrayBuffer();
@@ -131,17 +165,25 @@ export async function playRadio(bytes, level = 0.06) {
   let last = d.length - 1;
   while (last > 0 && Math.abs(d[last]) < 0.02) last--;
   const dur = Math.min(buf.duration, last / buf.sampleRate + 0.08);
-  const t0 = c.currentTime + 0.05, t1 = t0 + 0.12 + dur;
+  const t0 = c.currentTime + 0.05,
+    t1 = t0 + 0.12 + dur;
   const voice = new AudioBufferSourceNode(c, { buffer: buf });
-  radioChain(c, voice).connect(new GainNode(c, { gain: 0.7 })).connect(c.destination);
+  radioChain(c, voice)
+    .connect(new GainNode(c, { gain: 0.7 }))
+    .connect(c.destination);
   const hiss = new AudioBufferSourceNode(c, { buffer: noise(c), loop: true });
   const g = new GainNode(c, { gain: 0 });
   radioChain(c, hiss).connect(g).connect(c.destination);
-  g.gain.setValueAtTime(0.25, t0); g.gain.setValueAtTime(level, t0 + 0.04); // key-up click
-  g.gain.setValueAtTime(0.3, t1); g.gain.setValueAtTime(0, t1 + 0.15); // squelch tail
-  hiss.start(t0); hiss.stop(t1 + 0.2);
+  g.gain.setValueAtTime(0.25, t0);
+  g.gain.setValueAtTime(level, t0 + 0.04); // key-up click
+  g.gain.setValueAtTime(0.3, t1);
+  g.gain.setValueAtTime(0, t1 + 0.15); // squelch tail
+  hiss.start(t0);
+  hiss.stop(t1 + 0.2);
   voice.start(t0 + 0.12, 0, dur);
-  await new Promise(res => { hiss.onended = res; });
+  await new Promise(res => {
+    hiss.onended = res;
+  });
 }
 
 // ---------- push-to-talk recorder ----------
@@ -165,7 +207,8 @@ export function micStop() {
 // The model designs geometry and traffic; telephony is filled from the FAA table, never trusted from the model.
 const GEN_MODEL = 'gpt-6.2-sol';
 const GEN_SCHEMA = {
-  type: 'object', additionalProperties: false,
+  type: 'object',
+  additionalProperties: false,
   required: ['name', 'station', 'freq', 'radius', 'brief', 'fixes', 'airways', 'flights'],
   properties: {
     name: { type: 'string', description: 'e.g. "VEGA 5": a 4-letter word and a digit' },
@@ -173,19 +216,38 @@ const GEN_SCHEMA = {
     freq: { type: 'string', description: 'e.g. "128.475"' },
     radius: { type: 'integer' },
     brief: { type: 'string', description: '2-3 sentences for the trainee: what happens and what to watch' },
-    fixes: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['name', 'x', 'y'],
-      properties: { name: { type: 'string' }, x: { type: 'number' }, y: { type: 'number' } } } },
+    fixes: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['name', 'x', 'y'],
+        properties: { name: { type: 'string' }, x: { type: 'number' }, y: { type: 'number' } },
+      },
+    },
     airways: { type: 'array', items: { type: 'array', items: { type: 'string' } } },
-    flights: { type: 'array', items: { type: 'object', additionalProperties: false,
-      required: ['t', 'cs', 'type', 'perf', 'route', 'fl', 'spd', 'exitFl', 'next_unit', 'next_freq', 'voice', 'accent'],
-      properties: {
-        t: { type: 'integer' }, cs: { type: 'string' }, type: { type: 'string' },
-        perf: { type: 'string', enum: ['jet', 'prop', 'light'] }, route: { type: 'array', items: { type: 'string' } },
-        fl: { type: 'integer' }, spd: { type: 'integer' }, exitFl: { type: 'integer' },
-        next_unit: { type: 'string' }, next_freq: { type: 'string' },
-        voice: { type: 'string', enum: ['alloy', 'ash', 'ballad', 'coral', 'echo', 'fable', 'onyx', 'nova', 'sage', 'shimmer', 'verse'] },
-        accent: { type: 'string' },
-      } } },
+    flights: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['t', 'cs', 'type', 'perf', 'route', 'fl', 'spd', 'exitFl', 'next_unit', 'next_freq', 'voice', 'accent'],
+        properties: {
+          t: { type: 'integer' },
+          cs: { type: 'string' },
+          type: { type: 'string' },
+          perf: { type: 'string', enum: ['jet', 'prop', 'light'] },
+          route: { type: 'array', items: { type: 'string' } },
+          fl: { type: 'integer' },
+          spd: { type: 'integer' },
+          exitFl: { type: 'integer' },
+          next_unit: { type: 'string' },
+          next_freq: { type: 'string' },
+          voice: { type: 'string', enum: ['alloy', 'ash', 'ballad', 'coral', 'echo', 'fable', 'onyx', 'nova', 'sage', 'shimmer', 'verse'] },
+          accent: { type: 'string' },
+        },
+      },
+    },
   },
 };
 
@@ -203,26 +265,46 @@ the trainee must climb/descend through other traffic. Keep every t <= 600 and ro
 about 20-25 minutes. Levels in flight levels (e.g. 250). perf: jet (160-340 kt, airliners), prop (120-260 kt,
 turboprops), light (70-130 kt, e.g. C172, fly FL045-FL095). Realistic ICAO aircraft type codes.
 Callsigns: airline = designator + 1-4 characters (digits, optionally ending in 1-2 letters), e.g. DLH3KM, TVS024.
-Use ONLY these designators: ${Object.entries(tel).map(([k, v]) => `${k} (${v})`).join(', ')}.
+Use ONLY these designators: ${Object.entries(tel)
+  .map(([k, v]) => `${k} (${v})`)
+  .join(', ')}.
 Light aircraft: a 5-letter registration like OKHUA (no designator). next_unit/next_freq: the adjacent unit
 the flight is handed to (e.g. "Prague Radar", "127.125"). accent: matching the airline's country.
 intro = 2-3 flights, no conflicts; medium = 5-7 flights, 2-3 conflicts; hard = 7-9 flights, 3-5 conflicts or a tight merge.`;
 
-const telCase = t => !t ? '' : t.length <= 3 ? t : t[0] + t.slice(1).toLowerCase(); // KLM stays spelled, SPEEDBIRD -> Speedbird
+const telCase = t => (!t ? '' : t.length <= 3 ? t : t[0] + t.slice(1).toLowerCase()); // KLM stays spelled, SPEEDBIRD -> Speedbird
 
 export async function generateScenario(request, level, tel, feedback = '') {
   const r = await post('/chat/completions', {
-    model: GEN_MODEL, reasoning_effort: 'medium',
-    messages: [{ role: 'system', content: genSystem(tel) },
-      { role: 'user', content: `Difficulty: ${level}. Trainee wants: ${request || 'anything interesting'}${feedback ? `\n\nYour previous attempt had problems, fix them and return the whole scenario again:\n${feedback}` : ''}` }],
+    model: GEN_MODEL,
+    reasoning_effort: 'medium',
+    messages: [
+      { role: 'system', content: genSystem(tel) },
+      {
+        role: 'user',
+        content: `Difficulty: ${level}. Trainee wants: ${request || 'anything interesting'}${feedback ? `\n\nYour previous attempt had problems, fix them and return the whole scenario again:\n${feedback}` : ''}`,
+      },
+    ],
     response_format: { type: 'json_schema', json_schema: { name: 'scenario', strict: true, schema: GEN_SCHEMA } },
   });
   const g = JSON.parse((await r.json()).choices[0].message.content);
   return {
-    id: `c${Date.now().toString(36)}`, name: g.name, level, brief: g.brief, station: g.station, freq: g.freq, radius: g.radius,
+    id: `c${Date.now().toString(36)}`,
+    name: g.name,
+    level,
+    brief: g.brief,
+    station: g.station,
+    freq: g.freq,
+    radius: g.radius,
     fixes: Object.fromEntries(g.fixes.map(f => [f.name.toUpperCase(), [Math.round(f.x * 10) / 10, Math.round(f.y * 10) / 10]])),
     airways: g.airways,
-    flights: g.flights.map(({ next_unit, next_freq, ...f }) => ({ ...f, cs: f.cs.toUpperCase(), tel: telCase(tel[f.cs.slice(0, 3).toUpperCase()]), next: [next_unit, next_freq] })),
-    custom: true, request,
+    flights: g.flights.map(({ next_unit, next_freq, ...f }) => ({
+      ...f,
+      cs: f.cs.toUpperCase(),
+      tel: telCase(tel[f.cs.slice(0, 3).toUpperCase()]),
+      next: [next_unit, next_freq],
+    })),
+    custom: true,
+    request,
   };
 }
