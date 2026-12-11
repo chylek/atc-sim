@@ -238,6 +238,12 @@ function tick() {
     if (e.type === 'constraint') log('sys', '⚠', `${e.text} (−30)`);
     if (e.type === 'stca') log('sys', 'STCA', `${e.a.cs} / ${e.b.cs} predicted to lose separation within 2 min`);
     if (e.type === 'conflict') log('sys', '⚠', `separation lost ${e.a.cs} / ${e.b.cs} (−100)`);
+    if (e.type === 'landed')
+      log(
+        'sys',
+        e.diverted ? '↩' : '⬇',
+        `${e.ac.cs} ${e.diverted ? 'diverted' : 'landed'}: ${e.result.pts} pts${e.result.items.length ? ` — ${e.result.items.map(i => i[0]).join(', ')}` : ''}`,
+      );
     if (e.type === 'exit')
       log(
         'sys',
@@ -295,7 +301,7 @@ function strips() {
                   : 'inbound';
       const conflict = a && [...game.conflicts].some(k => k.split('/').includes(f.cs));
       return `<div class="strip ${r ? 'gone' : a?.called ? 'active' : ''} ${conflict ? 'conflict' : ''}">
-      <span><b>${esc(f.cs)}</b> ${esc(f.type)} · ${esc(f.route.join(' '))}</span><span class="mono">FL${String(f.fl).padStart(3, '0')}→<b>${String(f.exitFl).padStart(3, '0')}</b></span>
+      <span><b>${esc(f.cs)}</b> ${esc(f.type)} · ${esc(f.route.join(' '))}</span><span class="mono">${lv(f.fl)}→<b>${f.land ? `RWY ${esc(f.land)}` : lv(f.exitFl)}</b></span>
       <span style="color:var(--dim)">${esc(f.next[0])} ${esc(f.next[1])}</span><span>${st}</span></div>`;
     })
     .join('');
@@ -355,6 +361,36 @@ function draw() {
     g2.fillText(`${a.kind} ${a.name}`, lx - 20, ly - 4);
     const when = a.from != null || a.to != null ? ` ${fmt(a.from ?? 0)}-${a.to != null ? fmt(a.to) : ''}` : '';
     g2.fillText(`${fl3(a.floor)}-${fl3(a.ceiling)}${when}`, lx - 20, ly + 9);
+  }
+  // airport: runway, extended centreline with a tick every NM (long ones at 5, 10, 15)
+  for (const r of sc.airport?.runways || []) {
+    const c = (r.hdg * Math.PI) / 180;
+    const T = { x: r.thr[0], y: r.thr[1] };
+    const at = d => ({ x: T.x - Math.sin(c) * d, y: T.y - Math.cos(c) * d }); // d NM out on the approach side
+    g2.strokeStyle = '#2d4a3e';
+    g2.setLineDash([5, 4]);
+    g2.beginPath();
+    g2.moveTo(...P(T));
+    g2.lineTo(...P(at(15)));
+    g2.stroke();
+    g2.setLineDash([]);
+    for (let d = 1; d <= 15; d++) {
+      const m = at(d);
+      const k = d % 5 ? 0.25 : 0.6;
+      g2.beginPath();
+      g2.moveTo(...P({ x: m.x + Math.cos(c) * k, y: m.y - Math.sin(c) * k }));
+      g2.lineTo(...P({ x: m.x - Math.cos(c) * k, y: m.y + Math.sin(c) * k }));
+      g2.stroke();
+    }
+    g2.strokeStyle = '#c9d1d9';
+    g2.lineWidth = 3;
+    g2.beginPath();
+    g2.moveTo(...P(T));
+    g2.lineTo(...P({ x: T.x + Math.sin(c) * 1.6, y: T.y + Math.cos(c) * 1.6 }));
+    g2.stroke();
+    g2.lineWidth = 1;
+    g2.fillStyle = '#8b949e';
+    g2.fillText(`${sc.airport.name} ${r.id}`, ...P({ x: T.x + 0.8, y: T.y - 1.2 }));
   }
   // thunderstorms: drifting cells, green rim to yellow core
   for (const w of game.wx) {
@@ -446,10 +482,14 @@ function draw() {
     const ext = hover === a || pinned.has(a.cs);
     const trend = ['↓', '=', '↑'][vs(a) + 1];
     const cfl = Math.abs(a.cfl - a.alt) > 50 ? fl3(a.cfl / 100) : '';
-    const next = a.lnav ? (a.route[a.leg] ?? a.route.at(-1)) : `H${fl3(a.asgHdg ?? a.tgtHdg)}`;
+    const onIls = a.appr && a.appr.state !== 'armed';
+    const next = onIls ? `RWY${a.land}` : a.lnav ? (a.route[a.leg] ?? a.route.at(-1)) : `H${fl3(a.asgHdg ?? a.tgtHdg)}`;
     const lines = [
       [`${a.cs}${ext ? ` ${a.type}/${a.wake}` : ''}`, col],
-      [`${fl3(a.alt / 100)}${trend}${cfl} X${fl3(a.exitFl)}`, col],
+      [
+        `${fl3(a.alt / 100)}${trend}${cfl} ${a.land ? (a.appr ? `${a.appr.state === 'armed' ? 'ILS' : a.appr.state.toUpperCase()}${a.land}` : `R${a.land}`) : `X${fl3(a.exitFl)}`}`,
+        col,
+      ],
       [`${Math.round(a.spd / 10)} ${next}${a.asgSpd ? ` S${a.asgSpd}` : ''}`, col],
     ];
     if (ext) lines.push([`A${a.sq} SFL${fl3(a.tgtAlt / 100)} HDG${fl3(a.hdg)} IAS${Math.round(a.spd)}`, '#8b949e']);
@@ -489,6 +529,7 @@ function draw() {
 requestAnimationFrame(draw);
 
 const onAirway = new Set(sc.airways.flat());
+const lv = n => (sc.ta && n * 100 <= sc.ta ? `A${String(n).padStart(3, '0')}` : `FL${String(n).padStart(3, '0')}`);
 const consAt = new Map(sc.constraints.map(c => [c.fix, c]));
 
 // ---------- radar interaction: hover/tap = extended label, Measure = range/bearing line ----------

@@ -59,6 +59,8 @@ const KINDS = [
   'approve',
   'deny',
   'acknowledge_emergency',
+  'cleared_ils',
+  'qnh',
   'other',
 ];
 
@@ -98,6 +100,8 @@ The trainee is the radar controller. You get the speech-recognition transcript o
    approved", "cleared as requested"). If he restates it ("climb FL370", "direct KLF"), emit that instruction instead.
    deny: he refuses a pending request ("unable", "negative, due traffic", "maintain present level/heading").
    acknowledge_emergency: "roger MAYDAY", "roger PAN PAN", "copy your emergency" to an aircraft marked EMERGENCY.
+   Approach control: cleared_ils = "cleared ILS (approach) runway 24" (value "24"); qnh = "QNH 1013" (value "1013");
+   altitudes in feet go as feet ("descend altitude 4000 feet" -> descend "4000ft"), flight levels as numbers.
    other: anything else (value = the words). No instructions at all → empty list.
 3. List deviations from ICAO standard phraseology (Doc 4444 / Doc 9432) as short English notes, e.g.:
    callsign missing, or given only after the instruction (a callsign at the very start is correct; judge its
@@ -114,9 +118,13 @@ The trainee is the radar controller. You get the speech-recognition transcript o
 4. standard: the same message in correct ICAO phraseology, numbers as plain words (zero one two three four five six seven eight niner, "decimal").`;
 
 export async function understand(text, traffic, sc, model = MODELS.nlu) {
-  const ctx = `Sector: ${sc.station}, ${sc.freq}. Fixes: ${Object.keys(sc.fixes).join(', ')}.
+  const apt = sc.airport
+    ? ` Approach control for ${sc.airport.name}: runways ${sc.airport.runways.map(r => r.id).join(', ')} (ILS), transition altitude ${sc.ta} ft, QNH 1013, tower ${sc.airport.tower.join(' ')}. Below the transition altitude levels are altitudes in feet; when first clearing an aircraft below it the QNH should be included.`
+    : '';
+  const lvl = ft => (sc.ta && ft <= sc.ta ? `${Math.round(ft / 100) * 100} ft` : `FL${Math.round(ft / 100)}`);
+  const ctx = `Sector: ${sc.station}, ${sc.freq}.${apt} Fixes: ${Object.keys(sc.fixes).join(', ')}.
 Traffic on frequency:
-${traffic.map(a => `- ${a.cs} (telephony "${a.spoken}"${a.talked ? '' : ', called in, awaiting first reply'}${a.pending ? `, PENDING REQUEST: ${a.pending}` : ''}${a.emg ? `, EMERGENCY ${a.emg.call} (${a.emg.kind})` : ''}), ${a.type}, FL${Math.round(a.alt / 100)}${a.tgtAlt !== a.alt ? ` cleared FL${a.tgtAlt / 100}` : ''}, heading ${Math.round(a.hdg)}, ${Math.round(a.spd)} kt, route ${a.route.join(' ')}; next sector ${a.next.join(' ')}`).join('\n')}
+${traffic.map(a => `- ${a.cs} (telephony "${a.spoken}"${a.talked ? '' : ', called in, awaiting first reply'}${a.pending ? `, PENDING REQUEST: ${a.pending}` : ''}${a.emg ? `, EMERGENCY ${a.emg.call} (${a.emg.kind})` : ''}), ${a.type}${a.land ? `, arrival for runway ${a.land}${a.appr ? ' (cleared ILS)' : ''}` : ''}${a.depart ? ', departure' : ''}, ${lvl(a.alt)}${a.tgtAlt !== a.alt ? ` cleared ${lvl(a.tgtAlt)}` : ''}, heading ${Math.round(a.hdg)}, ${Math.round(a.spd)} kt, route ${a.route.join(' ')}; next sector ${a.next.join(' ')}`).join('\n')}
 
 Transcript: "${text}"`;
   const r = await post('/chat/completions', {

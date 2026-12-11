@@ -43,6 +43,21 @@ const predict = (a, t) => {
   };
 };
 export const areaActive = (a, t) => (a.from ?? 0) <= t && t <= (a.to ?? Number.POSITIVE_INFINITY);
+// ---------- airport (approach scenarios) ----------
+export const runway = (sc, id) => sc.airport?.runways.find(r => r.id === id);
+const GS_FT_PER_NM = 318; // 3 degree glideslope
+// along = NM before the threshold on the approach side (negative past it); xtk = NM right of the inbound course
+export function ilsGeometry(ac, sc, rwy) {
+  const [tx, ty] = rwy.thr;
+  const c = rwy.hdg / R2D;
+  const dx = ac.x - tx;
+  const dy = ac.y - ty;
+  return {
+    along: -(dx * Math.sin(c) + dy * Math.cos(c)),
+    xtk: dx * Math.cos(c) - dy * Math.sin(c),
+    gsAlt: sc.airport.elev + -(dx * Math.sin(c) + dy * Math.cos(c)) * GS_FT_PER_NM,
+  };
+}
 const inArea = (p, a) => inPoly(p, a.poly) && p.alt >= a.floor * 100 && p.alt <= a.ceiling * 100;
 
 const PERF = {
@@ -72,6 +87,15 @@ const ALPHA = Object.fromEntries(
 export const spell = s => [...String(s).toUpperCase()].map(c => (c === '.' ? 'decimal' : /\d/.test(c) ? DIG[c] : ALPHA[c] || c)).join(' ');
 export const spokenCs = ac => (ac.tel ? `${ac.tel} ${spell(ac.cs.slice(3))}` : spell(ac.cs));
 export const spokenFl = fl => `flight level ${spell(String(fl).padStart(3, '0'))}`;
+export const spokenAlt = ft => {
+  const th = Math.floor(ft / 1000);
+  const h = Math.round((ft % 1000) / 100);
+  return `${th ? `${spell(th)} thousand` : ''}${h ? ` ${DIG[h]} hundred` : ''} feet`.trim();
+};
+// Below the transition altitude (approach scenarios) levels are altitudes in feet, above it flight levels.
+// "passing one thousand five hundred feet" (no "altitude"), "passing flight level one two zero"
+const spokenPassing = (ft, sc) => (sc.ta && ft <= sc.ta ? spokenAlt(ft) : spokenFl(Math.round(ft / 100)));
+export const spokenLevel = (ft, sc) => (sc.ta && ft <= sc.ta ? `altitude ${spokenAlt(ft)}` : spokenFl(Math.round(ft / 100)));
 export const spokenHdg = h => spell(String(h).padStart(3, '0'));
 export const normFreq = f => {
   const n = parseFloat(
@@ -119,6 +143,18 @@ export function spawn(f, sc) {
     nordo: false, // radio failure: hears nothing, says nothing
   };
   ac.hdg = ac.tgtHdg = brg(ac, entry);
+  if (f.depart) {
+    // airborne 0.5 NM past the threshold, 500 ft above the field, climbing to the initial (stop) altitude
+    const r = runway(sc, f.depart);
+    Object.assign(ac, {
+      x: r.thr[0] + Math.sin(r.hdg / R2D) * 0.5,
+      y: r.thr[1] + Math.cos(r.hdg / R2D) * 0.5,
+      hdg: r.hdg,
+      tgtHdg: r.hdg,
+      alt: sc.airport.elev + 500,
+      spd: 180,
+    });
+  }
   return ac;
 }
 
@@ -134,6 +170,9 @@ export function step(ac, dt, fixes) {
       ac.tgtHdg = b;
       ac.turn = null;
     }
+  } else if (ac.lnav && ac.land && !ac.appr) {
+    ac.turn = 'R'; // arrival past its last fix (the IAF): orbit there until cleared
+    ac.tgtHdg = norm(ac.hdg + 90);
   } else if (ac.lnav) ac.tgtHdg = Math.round(brg(O, fixes[ac.route.at(-1)])); // past the last fix: outbound radial
 
   const need =
@@ -147,8 +186,8 @@ export function step(ac, dt, fixes) {
   const da = ac.tgtAlt - ac.alt,
     rate = ((da > 0 ? p.roc : (ac.emgRod ?? p.rod)) / 60) * dt;
   ac.alt = Math.abs(da) <= rate ? ac.tgtAlt : ac.alt + Math.sign(da) * rate;
-  const ds = ac.tgtSpd - ac.spd;
-  ac.spd = Math.abs(ds) <= p.acc * dt ? ac.tgtSpd : ac.spd + Math.sign(ds) * p.acc * dt;
+  const ds = Math.min(ac.tgtSpd, ac.alt < 10000 ? 250 : Number.POSITIVE_INFINITY) - ac.spd; // 250 kt below FL100
+  ac.spd = Math.abs(ds) <= p.acc * dt ? ac.spd + ds : ac.spd + Math.sign(ds) * p.acc * dt;
 
   const nm = (ac.spd / 3600) * dt;
   ac.x += Math.sin(ac.hdg / R2D) * nm;
@@ -166,8 +205,8 @@ export const vs = ac => Math.sign(ac.tgtAlt - ac.alt); // -1 descending, 0 level
 // ---------- pilot ----------
 export function initialCall(ac, sc) {
   const lvl = vs(ac)
-    ? `passing ${spokenFl(Math.round(ac.alt / 100))}, ${vs(ac) > 0 ? 'climbing' : 'descending'} ${spokenFl(ac.tgtAlt / 100)}`
-    : spokenFl(ac.alt / 100);
+    ? `passing ${spokenPassing(Math.round(ac.alt / 100) * 100, sc)}, ${vs(ac) > 0 ? 'climbing' : 'descending'} ${spokenLevel(ac.tgtAlt, sc)}`
+    : spokenLevel(ac.alt, sc);
   return `${sc.station}, ${spokenCs(ac)}, ${lvl}`;
 }
 
@@ -218,9 +257,10 @@ export function apply(ac, ins, sc) {
       const fl = toFl(v);
       if (!(fl >= 10 && fl <= 450)) return 'say again level';
       const verb = fl * 100 > ac.alt + 50 ? 'climb' : fl * 100 < ac.alt - 50 ? 'descend' : 'maintain';
-      if (ins.kind !== 'maintain_level' && verb !== 'maintain' && verb !== ins.kind) return `confirm ${ins.kind} ${spokenFl(fl)}`;
+      if (ins.kind !== 'maintain_level' && verb !== 'maintain' && verb !== ins.kind)
+        return `confirm ${ins.kind} ${spokenLevel(fl * 100, sc)}`;
       ac.tgtAlt = fl * 100;
-      return `${verb} ${spokenFl(fl)}`;
+      return `${verb} ${spokenLevel(fl * 100, sc)}`;
     }
     case 'speed': {
       const s = parseInt(v, 10);
@@ -257,10 +297,20 @@ export function apply(ac, ins, sc) {
       return '';
     case 'say_level':
       return vs(ac)
-        ? `passing ${spokenFl(Math.round(ac.alt / 100))} for ${spokenFl(ac.tgtAlt / 100)}`
-        : `maintaining ${spokenFl(Math.round(ac.alt / 100))}`;
+        ? `passing ${spokenPassing(Math.round(ac.alt / 100) * 100, sc)} for ${spokenLevel(ac.tgtAlt, sc)}`
+        : `maintaining ${spokenLevel(Math.round(ac.alt / 100) * 100, sc)}`;
     case 'say_heading':
       return `heading ${spokenHdg(Math.round(ac.hdg) || 360)}`;
+    case 'cleared_ils': {
+      const rwy = runway(sc, v.replace(/^(runway|rwy)\s*/i, '').toUpperCase());
+      if (!rwy || !ac.land) return 'say again runway';
+      ac.appr = { rwy: rwy.id, state: 'armed' };
+      return `cleared ILS approach runway ${spell(rwy.id)}`;
+    }
+    case 'qnh': {
+      const q = parseInt(v, 10);
+      return q >= 900 && q <= 1100 ? `QNH ${spell(q)}` : 'say again QNH';
+    }
     case 'deny':
       return ac.req ? 'roger' : null;
     case 'acknowledge_emergency':
@@ -273,6 +323,7 @@ export function apply(ac, ins, sc) {
 // Labels show the controller's clearance; Mode S downlinks what the pilot actually selected.
 export function mismatches(ac) {
   const out = [];
+  if (ac.appr && ac.appr.state !== 'armed') return out; // established on the ILS: glidepath, not the cleared level
   if (ac.tgtAlt !== ac.cfl) out.push(`SFL${String(ac.tgtAlt / 100).padStart(3, '0')}`);
   if (!ac.lnav && ac.asgHdg != null && ac.tgtHdg !== ac.asgHdg % 360)
     out.push(`SHDG${String(Math.round(ac.tgtHdg) || 360).padStart(3, '0')}`);
@@ -347,6 +398,7 @@ export function readback(ac, instructions, sc, { rng = Math.random, errRate = 0 
 export function exitResult(ac, sc) {
   const exitFix = sc.fixes[ac.plan.at(-1)],
     items = [];
+  if (ac.land) return { cs: ac.cs, items: [['left the sector instead of landing', -100]], pts: 0 };
   // an emergency (or a silent radio) changes priorities: exit level, point and transfer are not scored
   if (ac.emg || ac.nordo) return { cs: ac.cs, items: [[`${ac.nordo ? 'radio failure' : ac.emg.kind}: exit rules waived`, 0]], pts: 100 };
   if (!ac.handedOff) items.push(['left the sector without transfer', -50]);
@@ -365,7 +417,7 @@ export function conflictPairs(acs, sc) {
     for (let j = i + 1; j < live.length; j++) {
       const a = live[i],
         b = live[j];
-      if (dist(a, b) < SEP_NM && Math.abs(a.alt - b.alt) < SEP_FT) out.push([a, b]);
+      if (dist(a, b) < (sc.sepNm ?? SEP_NM) && Math.abs(a.alt - b.alt) < SEP_FT) out.push([a, b]);
     }
   return out;
 }
@@ -381,7 +433,7 @@ export function stcaPairs(acs, sc, horizon = 120) {
       for (let t = 0; t <= horizon; t += 10) {
         const a = at(live[i], t),
           b = at(live[j], t);
-        if (dist(a, b) < SEP_NM && Math.abs(a.alt - b.alt) < SEP_FT) {
+        if (dist(a, b) < (sc.sepNm ?? SEP_NM) && Math.abs(a.alt - b.alt) < SEP_FT) {
           out.push([live[i], live[j]]);
           break;
         }
@@ -392,7 +444,9 @@ export function stcaPairs(acs, sc, horizon = 120) {
 
 export function loadScenario(raw) {
   const fixes = Object.fromEntries(Object.entries(raw.fixes).map(([k, [x, y]]) => [k, { x, y }]));
-  return { areas: [], weather: [], constraints: [], ...raw, fixes };
+  // arrivals are handed to the tower: that is their 'next' unit
+  const flights = raw.flights.map(f => (f.land && !f.next ? { ...f, next: raw.airport.tower } : f));
+  return { areas: [], weather: [], constraints: [], ...raw, fixes, flights };
 }
 
 export class Game {
@@ -462,12 +516,15 @@ export class Game {
       this.acs.push(ac);
     }
     for (const ac of this.acs) {
+      this.approach(ac, ev);
+      if (ac.done) continue;
       step(ac, dt, this.sc.fixes);
       if (!ac.called && Math.hypot(ac.x, ac.y) <= this.sc.radius) {
         ac.called = true;
         ev.push({ type: 'call', ac });
       }
     }
+    this.acs = this.acs.filter(a => !a.done); // landed or diverted
     const now = new Set();
     for (const [a, b] of conflictPairs(this.acs, this.sc)) {
       const key = [a.cs, b.cs].sort().join('/');
@@ -564,6 +621,69 @@ export class Game {
       ac.req.repeated = true;
       ev.push({ type: 'request', ac, text: requestText(ac, ac.req, this.sc, true) });
     }
+  }
+
+  // ---------- approach: holding at the IAF, ILS capture, landing, go-around, diversion ----------
+  approach(ac, ev) {
+    if (!ac.land) return;
+    const r = ac.appr && runway(this.sc, ac.appr.rwy);
+    if (!r) {
+      if (ac.called && ac.lnav && ac.leg >= ac.route.length) {
+        ac.holdT = (ac.holdT || 0) + 1;
+        if (ac.holdT > 420)
+          this.finish(ac, [['diverted after 7 minutes in the hold', -100]], ev, 'unable to hold any longer, diverting to alternate');
+      }
+      return;
+    }
+    const g = ilsGeometry(ac, this.sc, r);
+    if (ac.appr.state === 'armed') {
+      if (!(g.along > 2 && g.along < 25 && Math.abs(g.xtk) < 1 && Math.abs(turnDiff(ac.hdg, r.hdg)) <= 70)) return;
+      ac.appr.state = 'loc';
+    }
+    ac.lnav = false;
+    ac.turn = null;
+    ac.tgtHdg = norm(r.hdg - Math.max(-30, Math.min(30, g.xtk * 45))); // localizer: steer back onto the centreline
+    // glideslope is captured from below or right on it, never dived onto from above
+    if (ac.appr.state === 'loc' && ac.alt >= g.gsAlt - 100 && ac.alt <= g.gsAlt + 150) ac.appr.state = 'gs';
+    if (ac.appr.state === 'loc' && g.along < 4 && ac.alt > g.gsAlt + 500)
+      return this.goAround(ac, r, ev, 'too high to capture the glideslope');
+    if (ac.appr.state !== 'gs') return;
+    ac.tgtAlt = Math.max(this.sc.airport.elev, Math.round(g.gsAlt));
+    ac.tgtSpd = Math.min(ac.tgtSpd, g.along > 6 ? 180 : 150);
+    if (g.along < 0.5) {
+      const tower = this.sc.airport.tower;
+      const items = [];
+      if (!ac.handedOff) items.push(['landed without a transfer to the tower', -50]);
+      else if (ac.transferFreq !== normFreq(tower[1])) items.push([`transferred to ${ac.transferFreq}, tower is ${tower[1]}`, -30]);
+      this.finish(ac, items, ev);
+    }
+  }
+
+  goAround(ac, r, ev, why) {
+    const missed = this.sc.airport.missed ?? 4000;
+    this.penalise(`${ac.cs} went around: ${why}`, -50);
+    Object.assign(ac, {
+      appr: null,
+      lnav: false,
+      turn: null,
+      tgtHdg: r.hdg,
+      asgHdg: r.hdg,
+      tgtAlt: missed,
+      cfl: missed,
+      tgtSpd: 200,
+      handedOff: false,
+    });
+    ev.push({ type: 'say', ac, text: `${this.sc.station}, ${spokenCs(ac)}, going around, climbing ${spokenLevel(missed, this.sc)}` });
+  }
+
+  // Ends an arrival (landing or diversion). Items are scored like exit items.
+  finish(ac, items, ev, says) {
+    if (ac.rbErr) this.missedReadback(ac);
+    const result = { cs: ac.cs, items, pts: 100 + items.reduce((s, [, p]) => s + p, 0) };
+    this.results.push(result);
+    ac.done = true;
+    if (says) ev.push({ type: 'say', ac, text: `${this.sc.station}, ${spokenCs(ac)}, ${says}` });
+    ev.push({ type: 'landed', ac, result, diverted: !!says });
   }
 
   // Emergencies, declared by the crew at a scripted time after first contact.
@@ -749,6 +869,23 @@ function check(s, tel) {
     for (const k of ['maxFl', 'minFl']) if (c?.[k] != null && !num(c[k], 30, 450)) err.push(`constraint ${k} must be 30..450`);
     if (c?.maxSpd != null && !num(c.maxSpd, 100, 400)) err.push('constraint maxSpd must be 100..400 kt');
   }
+  const rwys = new Set();
+  if (s.airport != null) {
+    const a = s.airport;
+    if (!str(a?.name, 30) || !num(a?.elev, 0, 10000)) err.push('airport needs a name and elev 0..10000 ft');
+    if (!Array.isArray(a?.tower) || !str(a.tower[0], 40) || !/^1[1-3]\d\.\d{3}$/.test(a.tower[1]))
+      err.push('airport tower must be ["Unit", "118.100"]');
+    if (a?.missed != null && !num(a.missed, 1000, 10000)) err.push('airport missed must be 1000..10000 ft');
+    if (!Array.isArray(a?.runways) || !a.runways.length || a.runways.length > 4) err.push('airport needs 1-4 runways');
+    else
+      for (const r of a.runways) {
+        if (!/^\d{2}[LRC]?$/.test(r?.id) || !pt(r?.thr) || Math.hypot(...r.thr) > s.radius || !num(r?.hdg, 1, 360))
+          err.push('runway needs id like "24", thr [x, y] in the sector, hdg 1..360');
+        else rwys.add(r.id);
+      }
+    if (!num(s.ta, 3000, 18000)) err.push('approach scenarios need ta (transition altitude) 3000..18000 ft');
+  }
+  if (s.sepNm != null && !num(s.sepNm, 2.5, 10)) err.push('sepNm must be 2.5..10');
   if (!s.flights.length || s.flights.length > 20) err.push('1-20 flights');
   if (new Set(s.flights.map(f => f?.cs)).size !== s.flights.length) err.push('duplicate callsigns');
   for (const f of s.flights) {
@@ -770,8 +907,12 @@ function check(s, tel) {
       err.push(`${id}: unknown fix ${String(bad[0]).slice(0, 20)}`);
       continue;
     }
-    if (Math.hypot(...fixes[f.route[0]]) < s.radius - 12) err.push(`${id}: entry fix ${f.route[0]} must be within 12 NM of the boundary`);
-    if (Math.hypot(...fixes[f.route.at(-1)]) < s.radius - 12)
+    if (f.land != null && !rwys.has(f.land)) err.push(`${id}: land must be a runway of the airport`);
+    if (f.depart != null && !rwys.has(f.depart)) err.push(`${id}: depart must be a runway of the airport`);
+    if (f.land != null && f.depart != null) err.push(`${id}: a flight either lands or departs`);
+    if (f.depart == null && Math.hypot(...fixes[f.route[0]]) < s.radius - 12)
+      err.push(`${id}: entry fix ${f.route[0]} must be within 12 NM of the boundary`);
+    if (f.land == null && Math.hypot(...fixes[f.route.at(-1)]) < s.radius - 12)
       err.push(`${id}: exit fix ${f.route.at(-1)} must be within 12 NM of the boundary`);
     if (f.tel) {
       if (typeof f.tel !== 'string' || f.tel.toUpperCase() !== tel[f.cs.slice(0, 3)])
@@ -782,9 +923,10 @@ function check(s, tel) {
     const p = PERF[f.perf];
     if (!Object.hasOwn(PERF, f.perf)) err.push(`${id}: perf must be jet, prop or light`);
     else if (!num(f.spd, p.min, p.max)) err.push(`${id}: speed ${f.spd} outside ${p.min}..${p.max} kt for ${f.perf}`);
-    for (const k of ['fl', 'exitFl']) if (!num(f[k], 30, 450)) err.push(`${id}: ${k} must be 30..450`);
+    for (const k of f.land != null ? ['fl'] : ['fl', 'exitFl'])
+      if (!num(f[k], 10, 450)) err.push(`${id}: ${k} must be 10..450 (hundreds of feet)`);
     if (!num(f.t, 0, 1200)) err.push(`${id}: t must be 0..1200 s`);
-    if (!Array.isArray(f.next) || !str(f.next[0], 40) || !/^1[1-3]\d\.\d{3}$/.test(f.next[1]))
+    if (f.land == null && (!Array.isArray(f.next) || !str(f.next[0], 40) || !/^1[1-3]\d\.\d{3}$/.test(f.next[1])))
       err.push(`${id}: next must be ["Unit name", "127.125"]`);
     if (!VOICES.includes(f.voice)) err.push(`${id}: unknown voice`);
     if (

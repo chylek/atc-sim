@@ -44,4 +44,24 @@ for (const [text, kind] of [
   if (!ok) fail++;
   console.log(ok ? 'ok  ' : 'FAIL', MODELS.nlu, '|', text, '|', r.instructions.map(i => i.kind).join(','));
 }
+// approach control: feet + QNH, ILS clearance
+{
+  const app = (await import('../scenarios/teraapp.js')).default;
+  const ga = new Game(app);
+  while (!ga.acs.some(x => x.called)) ga.tick(1);
+  const t = ga.acs.filter(x => x.called).map(x => ({ ...x, spoken: spokenCs(x), talked: true }));
+  for (const [text, want] of [
+    ['Skytravel eight two alfa, descend altitude four thousand feet, QNH one zero one three', ['descend', '4000', 'qnh']],
+    [
+      'Skytravel eight two alfa, turn left heading two seven zero, cleared ILS approach runway two four',
+      ['turn_left', '270', 'cleared_ils'],
+    ],
+  ]) {
+    const r = await understand(text, t, ga.sc);
+    const flat = r.instructions.map(i => `${i.kind} ${i.value}`).join(' | ');
+    const ok = r.callsign === 'TVS82A' && want.every(w => flat.includes(w));
+    if (!ok) fail++;
+    console.log(ok ? 'ok  ' : 'FAIL', MODELS.nlu, '|', text, '|', flat);
+  }
+}
 assert.equal(fail, 0, `${fail} case(s) failed`);
