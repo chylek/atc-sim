@@ -58,6 +58,7 @@ const KINDS = [
   'say_heading',
   'approve',
   'deny',
+  'acknowledge_emergency',
   'other',
 ];
 
@@ -96,6 +97,7 @@ The trainee is the radar controller. You get the speech-recognition transcript o
    approve: the controller grants the aircraft's PENDING request without restating it ("approved", "deviation
    approved", "cleared as requested"). If he restates it ("climb FL370", "direct KLF"), emit that instruction instead.
    deny: he refuses a pending request ("unable", "negative, due traffic", "maintain present level/heading").
+   acknowledge_emergency: "roger MAYDAY", "roger PAN PAN", "copy your emergency" to an aircraft marked EMERGENCY.
    other: anything else (value = the words). No instructions at all → empty list.
 3. List deviations from ICAO standard phraseology (Doc 4444 / Doc 9432) as short English notes, e.g.:
    callsign missing, or given only after the instruction (a callsign at the very start is correct; judge its
@@ -114,7 +116,7 @@ The trainee is the radar controller. You get the speech-recognition transcript o
 export async function understand(text, traffic, sc, model = MODELS.nlu) {
   const ctx = `Sector: ${sc.station}, ${sc.freq}. Fixes: ${Object.keys(sc.fixes).join(', ')}.
 Traffic on frequency:
-${traffic.map(a => `- ${a.cs} (telephony "${a.spoken}"${a.talked ? '' : ', called in, awaiting first reply'}${a.pending ? `, PENDING REQUEST: ${a.pending}` : ''}), ${a.type}, FL${Math.round(a.alt / 100)}${a.tgtAlt !== a.alt ? ` cleared FL${a.tgtAlt / 100}` : ''}, heading ${Math.round(a.hdg)}, ${Math.round(a.spd)} kt, route ${a.route.join(' ')}; next sector ${a.next.join(' ')}`).join('\n')}
+${traffic.map(a => `- ${a.cs} (telephony "${a.spoken}"${a.talked ? '' : ', called in, awaiting first reply'}${a.pending ? `, PENDING REQUEST: ${a.pending}` : ''}${a.emg ? `, EMERGENCY ${a.emg.call} (${a.emg.kind})` : ''}), ${a.type}, FL${Math.round(a.alt / 100)}${a.tgtAlt !== a.alt ? ` cleared FL${a.tgtAlt / 100}` : ''}, heading ${Math.round(a.hdg)}, ${Math.round(a.spd)} kt, route ${a.route.join(' ')}; next sector ${a.next.join(' ')}`).join('\n')}
 
 Transcript: "${text}"`;
   const r = await post('/chat/completions', {
@@ -129,14 +131,16 @@ Transcript: "${text}"`;
   return JSON.parse((await r.json()).choices[0].message.content);
 }
 
-export async function speak(text, voice, accent) {
+export async function speak(text, voice, accent, distress = false) {
   const r = await post('/audio/speech', {
     model: MODELS.tts,
     voice,
     input: text,
     response_format: 'mp3',
     speed: 1.3, // ~30% shorter than the default pace
-    instructions: `Busy airline pilot reading back an ATC clearance on VHF radio. ${accent} accent in English. Speak FAST, like a routine readback you have said a thousand times: rapid, flat, words run together, no pauses, no careful enunciation.`,
+    instructions: distress
+      ? `Airline pilot declaring an emergency on VHF radio. ${accent} accent in English. Tense, urgent and breathing hard but controlled, clear and fast.`
+      : `Busy airline pilot reading back an ATC clearance on VHF radio. ${accent} accent in English. Speak FAST, like a routine readback you have said a thousand times: rapid, flat, words run together, no pauses, no careful enunciation.`,
   });
   return r.arrayBuffer();
 }
@@ -291,7 +295,22 @@ const GEN_SCHEMA = {
       items: {
         type: 'object',
         additionalProperties: false,
-        required: ['t', 'cs', 'type', 'perf', 'route', 'fl', 'spd', 'exitFl', 'next_unit', 'next_freq', 'voice', 'accent', 'requests'],
+        required: [
+          't',
+          'cs',
+          'type',
+          'perf',
+          'route',
+          'fl',
+          'spd',
+          'exitFl',
+          'next_unit',
+          'next_freq',
+          'voice',
+          'accent',
+          'requests',
+          'emergency',
+        ],
         properties: {
           t: { type: 'integer' },
           cs: { type: 'string' },
@@ -305,6 +324,12 @@ const GEN_SCHEMA = {
           next_freq: { type: 'string' },
           voice: { type: 'string', enum: ['alloy', 'ash', 'ballad', 'coral', 'echo', 'fable', 'onyx', 'nova', 'sage', 'shimmer', 'verse'] },
           accent: { type: 'string' },
+          emergency: {
+            type: ['object', 'null'],
+            additionalProperties: false,
+            required: ['after', 'kind'],
+            properties: { after: { type: 'integer' }, kind: { type: 'string', enum: ['decompression', 'engine', 'medical', 'radio'] } },
+          },
           requests: {
             type: 'array',
             items: {
@@ -350,6 +375,9 @@ Optional elements (use them when the trainee asks, sometimes on medium/hard; oth
   window from/to in seconds (null = always). Put one across an airway so traffic must be vectored or levelled around it.
 - weather: thunderstorm cells (x, y, radius r 2-8 NM, top FL300-450), drifting dx/dy kt (0-15). Pilots ask to deviate.
 - constraints: published restrictions at a fix: maxFl/minFl (e.g. "at or below FL260 at KLF"), maxSpd kt; null if unused.
+- flights[].emergency: null, or {after seconds on frequency, kind: decompression (MAYDAY, emergency descent to FL100 through the
+  levels below), engine (MAYDAY drift-down), medical (PAN PAN, priority direct to the exit fix), radio (silent, squawk 7600)}.
+  Only when the trainee asks for emergencies, or at most one on hard.
 - flights[].requests: pilot requests after \`after\` seconds on frequency: kind direct (fix) or level (fl); 0-2 per scenario.`;
 
 const telCase = t => (!t ? '' : t.length <= 3 ? t : t[0] + t.slice(1).toLowerCase()); // KLM stays spelled, SPEEDBIRD -> Speedbird
@@ -392,6 +420,7 @@ export async function generateScenario(request, level, tel, feedback = '') {
       tel: telCase(tel[f.cs.slice(0, 3).toUpperCase()]),
       next: [next_unit, next_freq],
       requests: f.requests.map(r => ({ after: r.after, kind: r.kind, value: r.kind === 'direct' ? r.fix : r.fl })),
+      ...(f.emergency && { emergency: f.emergency }),
     })),
     custom: true,
     request,

@@ -115,6 +115,8 @@ export function spawn(f, sc) {
     sq: squawk(f.cs),
     requests: [...(f.requests || [])], // scripted pilot requests, consumed in order
     req: null, // pending request the controller has not answered yet
+    emg: null, // active emergency {kind, t, ack}
+    nordo: false, // radio failure: hears nothing, says nothing
   };
   ac.hdg = ac.tgtHdg = brg(ac, entry);
   return ac;
@@ -143,7 +145,7 @@ export function step(ac, dt, fixes) {
   } else ac.hdg = norm(ac.hdg + dir * TURN_RATE * dt);
 
   const da = ac.tgtAlt - ac.alt,
-    rate = ((da > 0 ? p.roc : p.rod) / 60) * dt;
+    rate = ((da > 0 ? p.roc : (ac.emgRod ?? p.rod)) / 60) * dt;
   ac.alt = Math.abs(da) <= rate ? ac.tgtAlt : ac.alt + Math.sign(da) * rate;
   const ds = ac.tgtSpd - ac.spd;
   ac.spd = Math.abs(ds) <= p.acc * dt ? ac.tgtSpd : ac.spd + Math.sign(ds) * p.acc * dt;
@@ -261,6 +263,8 @@ export function apply(ac, ins, sc) {
       return `heading ${spokenHdg(Math.round(ac.hdg) || 360)}`;
     case 'deny':
       return ac.req ? 'roger' : null;
+    case 'acknowledge_emergency':
+      return ac.emg ? '' : null;
     default:
       return null; // not understood (incl. 'approve' with nothing pending)
   }
@@ -343,6 +347,8 @@ export function readback(ac, instructions, sc, { rng = Math.random, errRate = 0 
 export function exitResult(ac, sc) {
   const exitFix = sc.fixes[ac.plan.at(-1)],
     items = [];
+  // an emergency (or a silent radio) changes priorities: exit level, point and transfer are not scored
+  if (ac.emg || ac.nordo) return { cs: ac.cs, items: [[`${ac.nordo ? 'radio failure' : ac.emg.kind}: exit rules waived`, 0]], pts: 100 };
   if (!ac.handedOff) items.push(['left the sector without transfer', -50]);
   else if (ac.transferFreq !== normFreq(ac.next[1]))
     items.push([`transferred to ${ac.transferFreq}, should be ${ac.next[0]} ${ac.next[1]}`, -30]);
@@ -414,6 +420,7 @@ export class Game {
 
   // Pilot reply incl. readback-error bookkeeping: correcting the same kind of instruction counts as caught.
   reply(ac, instructions) {
+    if (ac.nordo) return null; // radio failure: the call goes unanswered
     const pending = ac.rbErr;
     const req = ac.req;
     const rb = readback(ac, instructions, this.sc, { rng: this.rng, errRate: pending ? 0 : this.errRate });
@@ -430,6 +437,10 @@ export class Game {
     if (pending && instructions.some(i => GROUP[i.kind] === pending.group)) {
       this.penalise(`caught ${ac.cs}'s wrong readback (${pending.group} ${pending.flown} instead of ${pending.said})`, 20);
       ac.rbErr = null;
+    }
+    if (ac.emg && !ac.emg.ack && instructions.some(i => i.kind === 'acknowledge_emergency')) {
+      ac.emg.ack = true;
+      if (this.t - ac.emg.t <= 30) this.penalise(`acknowledged ${ac.cs}'s ${ac.emg.call} promptly`, 20);
     }
     if (ac.rbErr && ac.rbErr.t === null) ac.rbErr.t = this.t;
     if (rb.startsWith('Say again')) this.penalise(`${ac.cs} did not understand, said "say again"`, -10);
@@ -531,15 +542,23 @@ export class Game {
 
   // Scripted requests (once the controller has talked to the aircraft), repeats and ignored requests.
   requests(ac, ev) {
-    if (ac.handedOff) return;
+    if (ac.handedOff || ac.nordo) return;
     ac.calledT ??= this.t;
+    if (ac.talked && ac.emergency && !ac.emg && this.t - ac.calledT >= ac.emergency.after) this.declare(ac, ac.emergency.kind, ev);
+    if (ac.emg && !ac.emg.ack && !ac.emg.nagged && this.t - ac.emg.t >= 60) {
+      ac.emg.nagged = true;
+      this.penalise(`${ac.cs}'s ${ac.emg.call} was not acknowledged within a minute`, -20);
+    }
     if (ac.talked && !ac.req && ac.wxDev == null && ac.requests.length && this.t - ac.calledT >= ac.requests[0].after) {
       this.ask(ac, ac.requests.shift(), ev);
     }
     if (!ac.req) return;
     const age = this.t - ac.req.t;
     if (age >= 120) {
-      this.penalise(`${ac.cs}'s request (${ac.req.kind} ${ac.req.value}) was never answered`, -20);
+      this.penalise(
+        `${ac.cs}'s ${ac.req.priority ? 'priority ' : ''}request (${ac.req.kind} ${ac.req.value}) was never answered`,
+        ac.req.priority ? -40 : -20,
+      );
       ac.req = null;
     } else if (age >= 60 && !ac.req.repeated) {
       ac.req.repeated = true;
@@ -547,9 +566,56 @@ export class Game {
     }
   }
 
+  // Emergencies, declared by the crew at a scripted time after first contact.
+  declare(ac, kind, ev) {
+    const head = `${this.sc.station}, ${spokenCs(ac)}`;
+    const fl = Math.round(ac.alt / 100);
+    if (kind === 'radio') {
+      ac.nordo = true;
+      ac.sq = '7600';
+      ac.req = null;
+      ev.push({ type: 'nordo', ac });
+      return;
+    }
+    ac.emg = { kind, t: this.t, ack: false, call: kind === 'medical' ? 'PAN PAN' : 'MAYDAY' };
+    ac.req = null;
+    if (kind === 'decompression') {
+      ac.sq = '7700';
+      ac.emgRod = 5000; // emergency descent
+      ac.tgtAlt = Math.min(ac.tgtAlt, 10000);
+      ev.push({
+        type: 'say',
+        ac,
+        mayday: true,
+        text: `MAYDAY MAYDAY MAYDAY, ${head}, rapid decompression, emergency descent to ${spokenFl(100)}`,
+      });
+    } else if (kind === 'engine') {
+      const down = Math.max(Math.round((fl - 80) / 10) * 10, 180);
+      ac.sq = '7700';
+      ac.emgRod = 1000; // drift-down
+      ac.tgtAlt = Math.min(ac.tgtAlt, down * 100);
+      ac.tgtSpd = Math.min(ac.tgtSpd, 240);
+      ev.push({
+        type: 'say',
+        ac,
+        mayday: true,
+        text: `MAYDAY MAYDAY MAYDAY, ${head}, engine failure, unable to maintain ${spokenFl(fl)}, descending to ${spokenFl(down)}`,
+      });
+    } else {
+      const fix = ac.plan.at(-1);
+      ac.req = { kind: 'direct', value: fix, t: this.t, priority: true };
+      ev.push({
+        type: 'say',
+        ac,
+        mayday: true,
+        text: `PAN PAN, PAN PAN, PAN PAN, ${head}, medical emergency on board, request direct ${spell(fix)} and priority`,
+      });
+    }
+  }
+
   // Thunderstorms: ask to deviate when one is ahead, deviate anyway when too close, report clear afterwards.
   weather(ac, ev) {
-    if (ac.handedOff) return; // after transfer the storm is the next sector's business
+    if (ac.handedOff || ac.nordo) return; // after transfer the storm is the next sector's business
     for (const c of this.wx) {
       const key = `${ac.cs}/${c.id}`;
       if (dist(ac, c) < c.r && ac.alt < c.top * 100 && !this.areaHits.has(key)) {
@@ -721,6 +787,11 @@ function check(s, tel) {
     if (!Array.isArray(f.next) || !str(f.next[0], 40) || !/^1[1-3]\d\.\d{3}$/.test(f.next[1]))
       err.push(`${id}: next must be ["Unit name", "127.125"]`);
     if (!VOICES.includes(f.voice)) err.push(`${id}: unknown voice`);
+    if (
+      f.emergency != null &&
+      !(num(f.emergency?.after, 0, 1800) && ['decompression', 'engine', 'medical', 'radio'].includes(f.emergency?.kind))
+    )
+      err.push(`${id}: emergency must be {after: 0..1800 s, kind: decompression|engine|medical|radio}`);
     if (f.requests != null) {
       if (!Array.isArray(f.requests) || f.requests.length > 5) err.push(`${id}: requests must be a list of at most 5`);
       else

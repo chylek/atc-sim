@@ -77,6 +77,7 @@ for (const [what, s] of [
   ['storm with string radius', { ...r1, weather: [{ x: 0, y: 0, r: '5', top: 300 }] }],
   ['constraint at inherited fix', { ...r1, constraints: [{ fix: 'toString', maxFl: 200 }] }],
   ['request to unknown fix', { ...r1, flights: [{ ...f0, requests: [{ after: 0, kind: 'direct', value: 'XXX' }] }] }],
+  ['emergency kind', { ...r1, flights: [{ ...f0, emergency: { after: 10, kind: 'fire' } }] }],
   ['weird request kind', { ...r1, flights: [{ ...f0, requests: [{ after: 0, kind: 'land', value: 1 }] }] }],
 ])
   assert.ok(validateScenario(s, TEL).length > 0, what);

@@ -149,4 +149,61 @@ assert.ok(
   const ev = run(g, 30);
   assert.ok(!ev.some(e => e.type === 'request'), 'no new request right after turning away');
 }
-console.log('ok requests, approve/deny, ignored requests, thunderstorms, restricted areas + APW, fix restrictions');
+// MAYDAY decompression: 7700, fast descent towards FL100, prompt "roger MAYDAY" +20, exit rules waived
+{
+  const g = one({}, { emergency: { after: 10, kind: 'decompression' } });
+  const ac = callIn(g);
+  const ev = run(g, 20, e => e.type === 'say');
+  assert.match(
+    ev.at(-1).text,
+    /^MAYDAY MAYDAY MAYDAY, Rose Radar, Skytravel zero two four, rapid decompression, emergency descent to flight level one zero zero$/,
+  );
+  assert.equal(ac.sq, '7700');
+  const a0 = ac.alt;
+  run(g, 60);
+  assert.ok(a0 - ac.alt >= 4500, `descends ~5000 ft/min (lost ${a0 - ac.alt} ft in 60 s)`);
+  assert.equal(g.reply(ac, [{ kind: 'acknowledge_emergency', value: '' }]), 'Skytravel zero two four');
+  assert.ok(!g.penalties.some(p => p.pts === 20), 'late (60 s) acknowledgement earns nothing');
+  assert.ok(g.penalties.some(p => p.pts === -20 && p.text.includes('not acknowledged')));
+  run(g, 1500);
+  assert.equal(g.results[0].pts, 100);
+  assert.match(g.results[0].items[0][0], /decompression: exit rules waived/);
+}
+{
+  const g = one({}, { emergency: { after: 0, kind: 'decompression' } });
+  const ac = callIn(g);
+  run(g, 5, e => e.type === 'say');
+  g.reply(ac, [{ kind: 'acknowledge_emergency', value: '' }]);
+  assert.ok(g.penalties.some(p => p.pts === 20 && p.text.includes('MAYDAY promptly')));
+}
+// engine failure: drift-down 8000 ft lower (not below FL180), slower; PAN medical: priority direct request
+{
+  const g = one({}, { emergency: { after: 0, kind: 'engine' } });
+  const ac = callIn(g);
+  const ev = run(g, 5, e => e.type === 'say');
+  assert.match(ev.at(-1).text, /engine failure, unable to maintain flight level two five zero, descending to flight level one eight zero/);
+  assert.equal(ac.tgtAlt, 18000);
+  const g2 = one({}, { emergency: { after: 0, kind: 'medical' } });
+  const ac2 = callIn(g2);
+  const ev2 = run(g2, 5, e => e.type === 'say');
+  assert.match(ev2.at(-1).text, /^PAN PAN, PAN PAN, PAN PAN, .*medical emergency on board, request direct kilo lima foxtrot and priority$/);
+  assert.equal(
+    g2.reply(ac2, [
+      { kind: 'approve', value: '' },
+      { kind: 'acknowledge_emergency', value: '' },
+    ]),
+    'direct kilo lima foxtrot, Skytravel zero two four',
+  );
+  assert.deepEqual(ac2.route, ['KLF']);
+}
+// radio failure: 7600, never answers, keeps flying the route at its level
+{
+  const g = one({}, { emergency: { after: 0, kind: 'radio' } });
+  const ac = callIn(g);
+  const ev = run(g, 5, e => e.type === 'nordo');
+  assert.ok(ev.some(e => e.type === 'nordo'));
+  assert.equal(ac.sq, '7600');
+  assert.equal(g.reply(ac, [{ kind: 'descend', value: '150' }]), null);
+  assert.equal(ac.tgtAlt, 25000);
+}
+console.log('ok requests, approve/deny, ignored requests, thunderstorms, restricted areas + APW, fix restrictions, emergencies');

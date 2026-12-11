@@ -93,6 +93,10 @@ correct phrasing.
 - **Pilot requests** (REQ in the label): directs and levels; answer within a minute or they ask again,
   two minutes unanswered costs 20.
 
+- **Emergencies**: MAYDAY decompression (emergency descent to FL100, squawk 7700), MAYDAY engine failure
+  (drift-down), PAN PAN medical (priority direct), radio failure (7600, no replies). "Roger MAYDAY" within
+  30 s earns 20; unacknowledged after a minute costs 20; exit rules are waived for the aircraft concerned.
+
 Pilots mishear about 15 % of level/heading/speed instructions. They read back the wrong value and fly
 it. `?errors=0.5` in the URL sets the rate.
 

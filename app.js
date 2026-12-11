@@ -65,7 +65,7 @@ let radioBusy = false;
 let holdUntil = 0; // after a controller transmission, other pilots wait for the addressed one's reply
 function pilotSays(ac, text, urgent = false, call = false) {
   const bytes = getKey()
-    ? speak(text, ac.voice, ac.accent).catch(e => {
+    ? speak(text, ac.voice, ac.accent, /^(MAYDAY|PAN)/.test(text)).catch(e => {
         log('sys', 'TTS', e.message);
         return null;
       })
@@ -155,7 +155,8 @@ async function respond(text) {
     game.penalise('unclear callsign, "station calling"', -10);
     return reply(traffic[0], `Station calling ${sc.station}, say again`);
   }
-  reply(ac, game.reply(ac, res.instructions)); // may contain a deliberate readback error: listen!
+  const rb = game.reply(ac, res.instructions); // may contain a deliberate readback error: listen!
+  if (rb) reply(ac, rb); // null = radio failure, nobody answers
 }
 
 // ---------- push to talk ----------
@@ -229,7 +230,8 @@ $('#typed').addEventListener('keydown', e => {
 function tick() {
   for (const e of game.tick(1)) {
     if (e.type === 'call') pilotSays(e.ac, initialCall(e.ac, sc), false, true);
-    if (e.type === 'request' || e.type === 'say') pilotSays(e.ac, e.text);
+    if (e.type === 'request' || e.type === 'say') pilotSays(e.ac, e.text, !!e.mayday); // distress calls go first
+    if (e.type === 'nordo') log('sys', '7600', `${e.ac.cs} squawks 7600: radio failure, it will not answer`);
     if (e.type === 'apw') log('sys', 'APW', `${e.ac.cs} predicted to enter ${e.area.kind} area ${e.area.name}`);
     if (e.type === 'area') log('sys', '⛔', `${e.ac.cs} entered ${e.area.kind} area ${e.area.name} (−100)`);
     if (e.type === 'wx') log('sys', '⛈', `${e.ac.cs} flew through ${e.cell.name} (−50)`);
@@ -282,11 +284,15 @@ function strips() {
         ? `${r.pts} pts`
         : !a
           ? `in ${Math.max(0, Math.round(f.t - game.t))} s`
-          : a.handedOff
-            ? 'transferred'
-            : a.called
-              ? 'on frequency'
-              : 'inbound';
+          : a.nordo
+            ? 'RADIO FAILURE'
+            : a.emg
+              ? a.emg.call
+              : a.handedOff
+                ? 'transferred'
+                : a.called
+                  ? 'on frequency'
+                  : 'inbound';
       const conflict = a && [...game.conflicts].some(k => k.split('/').includes(f.cs));
       return `<div class="strip ${r ? 'gone' : a?.called ? 'active' : ''} ${conflict ? 'conflict' : ''}">
       <span><b>${esc(f.cs)}</b> ${esc(f.type)} · ${esc(f.route.join(' '))}</span><span class="mono">FL${String(f.fl).padStart(3, '0')}→<b>${String(f.exitFl).padStart(3, '0')}</b></span>
@@ -449,6 +455,7 @@ function draw() {
     if (ext) lines.push([`A${a.sq} SFL${fl3(a.tgtAlt / 100)} HDG${fl3(a.hdg)} IAS${Math.round(a.spd)}`, '#8b949e']);
     const mm = a.called && !a.handedOff ? mismatches(a) : []; // CLAM-style Mode S check: selected ≠ cleared
     if (mm.length) lines.push([`⚠ ${mm.join(' ')}`, '#d29922']);
+    if (a.emg || a.nordo) lines.push([a.nordo ? 'RCF 7600' : `EMG ${a.sq === '7700' ? '7700' : 'PAN'}`, '#f85149']);
     const rq = a.req;
     if (rq)
       lines.push([
