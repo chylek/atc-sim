@@ -1,11 +1,13 @@
 // UI glue: radar scope, strips, push-to-talk, radio queue, debrief.
 import rose from './scenarios/rose1.js';
-import { Game, initialCall, readback, spokenCs, spell, vs } from './sim.js';
+import { Game, initialCall, spokenCs, spell, vs, dist, brg, mismatches } from './sim.js';
 import { MODELS, transcribe, understand, speak, playRadio, audio, micStart, micStop, getKey, setKey } from './speech.js';
 
 const $ = s => document.querySelector(s);
 const game = new Game(rose);
 const sc = game.sc;
+const q = new URLSearchParams(location.search);
+if (q.has('errors')) game.errRate = +q.get('errors'); // ?errors=0.5: share of misheard instructions (default 0.15)
 let speed = 1, timer = null, over = false, keying = false, keyT = 0;
 
 $('#scn').textContent = sc.name;
@@ -23,10 +25,10 @@ const clock = () => fmt(game.t);
 const queue = [];
 let radioBusy = false;
 let holdUntil = 0; // after a controller transmission, other pilots wait for the addressed one's reply
-function pilotSays(ac, text, urgent = false) {
+function pilotSays(ac, text, urgent = false, call = false) {
   const bytes = getKey() ? speak(text, ac.voice, ac.accent).catch(e => (log('sys', 'TTS', e.message), null)) : Promise.resolve(null);
   if (urgent) holdUntil = 0;
-  queue[urgent ? 'unshift' : 'push']({ ac, text, bytes }); // replies jump ahead of queued initial calls
+  queue[urgent ? 'unshift' : 'push']({ ac, text, bytes, call }); // replies jump ahead of queued initial calls
   pump();
 }
 async function pump() {
@@ -34,7 +36,8 @@ async function pump() {
   radioBusy = true;
   while (queue.length) {
     while (keying || performance.now() < holdUntil) await new Promise(r => setTimeout(r, 100));
-    const { ac, text, bytes } = queue.shift();
+    const { ac, text, bytes, call } = queue.shift();
+    if (call && ac.talked) continue; // controller already spoke to it while its initial call waited: drop it
     const b = await bytes; // show the transmission when its audio is ready, not before
     $('#rx').textContent = `◀ ${ac.cs}`; $('#rx').classList.add('live');
     log('', ac.cs, text);
@@ -79,9 +82,7 @@ async function respond(text) {
     game.penalise('unclear callsign, "station calling"', -10);
     return reply(traffic[0], `Station calling ${sc.station}, say again`);
   }
-  const rb = readback(ac, res.instructions, sc);
-  if (rb.startsWith('Say again')) game.penalise(`${ac.cs} did not understand, said "say again"`, -10);
-  reply(ac, rb);
+  reply(ac, game.reply(ac, res.instructions)); // may contain a deliberate readback error: listen!
 }
 
 // ---------- push to talk ----------
@@ -124,7 +125,8 @@ $('#typed').addEventListener('keydown', e => {
 // ---------- sim loop ----------
 function tick() {
   for (const e of game.tick(1)) {
-    if (e.type === 'call') pilotSays(e.ac, initialCall(e.ac, sc));
+    if (e.type === 'call') pilotSays(e.ac, initialCall(e.ac, sc), false, true);
+    if (e.type === 'stca') log('sys', 'STCA', `${e.a.cs} / ${e.b.cs} predicted to lose separation within 2 min`);
     if (e.type === 'conflict') log('sys', '⚠', `separation lost ${e.a.cs} / ${e.b.cs} (−100)`);
     if (e.type === 'exit') log('sys', '→', `${e.ac.cs} left the sector: ${e.result.pts} pts${e.result.items.length ? ' — ' + e.result.items.map(i => i[0]).join(', ') : ''}`);
   }
@@ -191,8 +193,11 @@ function draw() {
 
   const vec = +$('#vec').value;
   const conf = new Set([...game.conflicts].flatMap(k => k.split('/')));
+  const stca = new Set([...game.stca].flatMap(k => k.split('/')));
+  view = { s, cx, cy };
+  const hover = nearestAc(mouse);
   for (const a of game.acs) {
-    const col = conf.has(a.cs) ? '#f85149' : a.handedOff ? '#3b6ea8' : a.called ? '#e6edf3' : '#5b6673';
+    const col = conf.has(a.cs) ? '#f85149' : stca.has(a.cs) ? '#f0883e' : a.handedOff ? '#3b6ea8' : a.called ? '#e6edf3' : '#5b6673';
     const [x, y] = P(a);
     g2.fillStyle = g2.strokeStyle = col;
     for (const t of a.trail) { const [tx, ty] = P(t); g2.fillRect(tx - 1, ty - 1, 2, 2); }
@@ -202,15 +207,60 @@ function draw() {
       g2.beginPath(); g2.moveTo(x, y); g2.lineTo(x + Math.sin(h) * d * s, y - Math.cos(h) * d * s); g2.stroke();
     }
     if (conf.has(a.cs)) { g2.beginPath(); g2.arc(x, y, 2.5 * s, 0, 7); g2.stroke(); }
-    const fl = String(Math.round(a.alt / 100)).padStart(3, '0');
+    // label: callsign / FL trend CFL XFL / GS÷10 next-fix-or-heading assigned-speed; extended on hover or tap
+    const ext = hover === a || pinned.has(a.cs);
     const trend = ['↓', '=', '↑'][vs(a) + 1];
-    const cfl = a.tgtAlt !== a.alt ? String(a.tgtAlt / 100).padStart(3, '0') : '';
-    const next = a.lnav ? (a.route[a.leg] ?? a.route.at(-1)) : `H${String(Math.round(a.tgtHdg) || 360).padStart(3, '0')}`;
-    [a.cs, `${fl}${trend}${cfl}`, `${Math.round(a.spd / 10)} ${next}`].forEach((l, i) => g2.fillText(l, x + 9, y - 12 + i * 12));
+    const cfl = Math.abs(a.cfl - a.alt) > 50 ? fl3(a.cfl / 100) : '';
+    const next = a.lnav ? (a.route[a.leg] ?? a.route.at(-1)) : `H${fl3(a.asgHdg ?? a.tgtHdg)}`;
+    const lines = [
+      [`${a.cs}${ext ? ` ${a.type}/${a.wake}` : ''}`, col],
+      [`${fl3(a.alt / 100)}${trend}${cfl} X${fl3(a.exitFl)}`, col],
+      [`${Math.round(a.spd / 10)} ${next}${a.asgSpd ? ` S${a.asgSpd}` : ''}`, col],
+    ];
+    if (ext) lines.push([`A${a.sq} SFL${fl3(a.tgtAlt / 100)} HDG${fl3(a.hdg)} IAS${Math.round(a.spd)}`, '#8b949e']);
+    const mm = a.called && !a.handedOff ? mismatches(a) : []; // CLAM-style Mode S check: selected ≠ cleared
+    if (mm.length) lines.push([`⚠ ${mm.join(' ')}`, '#d29922']);
+    lines.forEach(([l, c], i) => { g2.fillStyle = c; g2.fillText(l, x + 9, y - 12 + i * 12); });
+  }
+
+  // range/bearing lines
+  g2.strokeStyle = g2.fillStyle = '#e3b341';
+  rbls = rbls.filter(l => l.every(e => e.cs == null || game.acs.some(a => a.cs === e.cs)));
+  for (const [p, q] of rbls.concat(rblStart && mouse ? [[rblStart, toNm(mouse)]] : [])) {
+    const A = endPos(p), B = endPos(q);
+    const [x1, y1] = P(A), [x2, y2] = P(B);
+    g2.setLineDash([4, 3]); g2.beginPath(); g2.moveTo(x1, y1); g2.lineTo(x2, y2); g2.stroke(); g2.setLineDash([]);
+    g2.fillText(`${dist(A, B).toFixed(1)} NM ${fl3(brg(A, B))}°`, (x1 + x2) / 2 + 6, (y1 + y2) / 2 - 6);
   }
   requestAnimationFrame(draw);
 }
 requestAnimationFrame(draw);
+
+// ---------- radar interaction: hover/tap = extended label, Measure = range/bearing line ----------
+const fl3 = n => String(Math.round(n) || (n === 0 ? 0 : 360)).padStart(3, '0');
+let view = { s: 1, cx: 0, cy: 0 }, mouse = null, measuring = false, rblStart = null, rbls = [];
+const pinned = new Set();
+const toNm = ([px, py]) => ({ x: (px - view.cx) / view.s, y: (view.cy - py) / view.s });
+const nearestAc = m => {
+  if (!m) return null;
+  let best = null, bd = 14;
+  for (const a of game.acs) { const d = Math.hypot(view.cx + a.x * view.s - m[0], view.cy - a.y * view.s - m[1]); if (d < bd) { bd = d; best = a; } }
+  return best;
+};
+const endPos = e => e.cs != null ? game.acs.find(a => a.cs === e.cs) : e; // an end snapped to an aircraft follows it
+const canvasXY = e => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+cv.addEventListener('pointermove', e => { mouse = canvasXY(e); });
+cv.addEventListener('pointerleave', () => { mouse = null; });
+cv.addEventListener('click', e => {
+  const m = canvasXY(e), ac = nearestAc(m);
+  if (!measuring) { if (ac) pinned.has(ac.cs) ? pinned.delete(ac.cs) : pinned.add(ac.cs); return; }
+  const end = ac ? { cs: ac.cs } : toNm(m);
+  if (!rblStart) rblStart = end; else { rbls.push([rblStart, end]); rblStart = null; }
+});
+const setMeasuring = on => { measuring = on; rblStart = null; $('#measure').classList.toggle('on', on); };
+$('#measure').onclick = () => setMeasuring(!measuring);
+$('#clearRbl').onclick = () => { rbls = []; setMeasuring(false); };
+addEventListener('keydown', e => { if (e.key === 'Escape') setMeasuring(false); });
 
 // ---------- debrief ----------
 async function end() {
@@ -229,7 +279,7 @@ async function end() {
     <div class="big">${sc0} <span style="font-size:1rem;color:var(--dim)">/ ${max} · ${pct}% · best ${best}</span> ${stars}</div>
     <h3>Flights</h3><table>${game.results.map(r => `<tr><td><b>${r.cs}</b></td>${pts(r.pts)}<td>${r.items.map(i => `${i[0]} (${i[1]})`).join('<br>') || 'clean hand-off at the right level'}</td></tr>`).join('')}
       ${unfinished.map(cs => `<tr><td><b>${cs}</b></td><td class="mono">0</td><td>still in the sector when the exercise ended</td></tr>`).join('')}</table>
-    <h3>Penalties</h3><table>${game.penalties.filter(p => !p.text.startsWith('phraseology')).map(p => `<tr><td class="mono">${fmt(p.t)}</td>${pts(p.pts)}<td>${p.text}</td></tr>`).join('') || '<tr><td>none</td></tr>'}</table>
+    <h3>Events</h3><table>${game.penalties.filter(p => !p.text.startsWith('phraseology')).map(p => `<tr><td class="mono">${fmt(p.t)}</td>${pts(p.pts)}<td>${p.text}</td></tr>`).join('') || '<tr><td>none</td></tr>'}</table>
     <h3>Phraseology (${game.transmissions.length - bad.length}/${game.transmissions.length} transmissions clean, −5 per issue)</h3>
     <table>${bad.map(t => `<tr><td class="mono">${fmt(t.t)}</td><td>“${t.text}”<br><span style="color:var(--warn)">${t.issues.join('<br>')}</span>${t.standard ? `<br><span style="color:var(--acc)">✓ ${t.standard}</span>` : ''}</td></tr>`).join('') || '<tr><td>no issues</td></tr>'}</table>
     <p><button onclick="location.reload()">Play again</button> <button onclick="this.closest('dialog').close()">Close</button></p>`;

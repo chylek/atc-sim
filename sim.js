@@ -15,6 +15,8 @@ const PERF = { // ft/min climb, ft/min descent, kt min/max, kt/s
 };
 const TURN_RATE = 3; // deg/s, standard rate
 const SEP_NM = 5, SEP_FT = 1000;
+const WAKE = { C172: 'L' }; // everything else in the scenarios is Medium
+const squawk = cs => [...cs].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7).toString(8).slice(-4).padStart(4, '1');
 
 // ---------- spoken phraseology ----------
 const DIG = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'niner'];
@@ -35,6 +37,9 @@ export function spawn(f, sc) {
     x: d * Math.sin(b / R2D), y: d * Math.cos(b / R2D), alt: f.fl * 100, spd: f.spd,
     tgtAlt: f.fl * 100, tgtSpd: f.spd, trail: [], trailT: 0,
     called: false, radarContact: false, handedOff: false, transferFreq: null,
+    // what the controller cleared (system label) vs. what the pilot set (tgt*, = Mode S selected values)
+    cfl: f.fl * 100, asgHdg: null, asgSpd: null, rbErr: null,
+    wake: WAKE[f.type] || 'M', sq: squawk(f.cs),
   };
   ac.hdg = ac.tgtHdg = brg(ac, entry);
   return ac;
@@ -122,9 +127,51 @@ export function apply(ac, ins, sc) {
   }
 }
 
-// Builds the pilot's whole reply to one controller transmission.
-export function readback(ac, instructions, sc) {
-  const parts = instructions.map(i => apply(ac, i, sc));
+// Labels show the controller's clearance; Mode S downlinks what the pilot actually selected.
+export function mismatches(ac) {
+  const out = [];
+  if (ac.tgtAlt !== ac.cfl) out.push(`SFL${String(ac.tgtAlt / 100).padStart(3, '0')}`);
+  if (!ac.lnav && ac.asgHdg != null && ac.tgtHdg !== ac.asgHdg % 360) out.push(`SHDG${String(Math.round(ac.tgtHdg) || 360).padStart(3, '0')}`);
+  if (ac.asgSpd != null && ac.tgtSpd !== ac.asgSpd) out.push(`SSPD${ac.tgtSpd}`);
+  return out;
+}
+
+const GROUP = { heading: 'heading', turn_left: 'heading', turn_right: 'heading', climb: 'level', descend: 'level', maintain_level: 'level', speed: 'speed' };
+
+// A plausible mishearing: level ±10, heading ±20, speed ±20.
+function garble(ins, ac, rng) {
+  const g = GROUP[ins.kind], sign = rng() < 0.5 ? -1 : 1;
+  if (g === 'level') { const fl = toFl(ins.value); const w = fl + 10 * sign; return { ...ins, value: String(w >= 10 && w <= 450 ? w : fl - 10 * sign) }; }
+  if (g === 'heading') { const h = parseInt(ins.value, 10); return { ...ins, value: String(norm(h + 20 * sign) || 360).padStart(3, '0') }; }
+  const s = parseInt(ins.value, 10), p = PERF[ac.perf], w = s + 20 * sign;
+  return { ...ins, value: String(w >= p.min && w <= p.max ? w : s - 20 * sign) };
+}
+
+// The controller's intent goes into the label once the pilot has accepted an instruction.
+function record(ac, ins) {
+  const v = String(ins.value ?? '');
+  if (GROUP[ins.kind] === 'level') ac.cfl = toFl(v) * 100;
+  else if (GROUP[ins.kind] === 'heading') ac.asgHdg = parseInt(v, 10);
+  else if (ins.kind === 'speed') ac.asgSpd = parseInt(v, 10);
+  else if (ins.kind === 'direct' || ins.kind === 'resume_navigation') ac.asgHdg = null;
+  else if (ins.kind === 'resume_speed') ac.asgSpd = null;
+}
+const refused = r => r === null || /^(say again|confirm|unable)/.test(r);
+
+// Builds the pilot's whole reply to one controller transmission. With probability errRate the first
+// level/heading/speed instruction is misheard: read back AND flown wrong (Mode S then shows the mismatch).
+export function readback(ac, instructions, sc, { rng = Math.random, errRate = 0 } = {}) {
+  let erred = false;
+  const parts = instructions.map(i => {
+    const wrong = !erred && !ac.rbErr && GROUP[i.kind] && rng() < errRate;
+    const flown = wrong ? garble(i, ac, rng) : i;
+    const r = apply(ac, flown, sc);
+    if (!refused(r)) {
+      record(ac, i);
+      if (wrong) { erred = true; ac.rbErr = { group: GROUP[i.kind], said: i.value, flown: flown.value, t: null }; }
+    }
+    return r;
+  });
   if (!parts.length || parts.every(p => p === null)) return `Say again, ${spokenCs(ac)}`;
   const said = parts.filter(Boolean);
   return said.length ? `${said.join(', ')}, ${spokenCs(ac)}` : spokenCs(ac);
@@ -151,6 +198,25 @@ export function conflictPairs(acs, sc) {
   return out;
 }
 
+// Short-term conflict alert: straight-line prediction (current track, speed and vertical rate towards the
+// selected level), sampled every 10 s up to `horizon` seconds ahead.
+export function stcaPairs(acs, sc, horizon = 120) {
+  const live = acs.filter(a => Math.hypot(a.x, a.y) <= sc.radius + 5);
+  const at = (a, t) => {
+    const nm = a.spd / 3600 * t, r = (Math.sign(a.tgtAlt - a.alt) > 0 ? PERF[a.perf].roc : PERF[a.perf].rod) / 60 * t;
+    return { x: a.x + Math.sin(a.hdg / R2D) * nm, y: a.y + Math.cos(a.hdg / R2D) * nm,
+      alt: Math.abs(a.tgtAlt - a.alt) <= r ? a.tgtAlt : a.alt + Math.sign(a.tgtAlt - a.alt) * r };
+  };
+  const out = [];
+  for (let i = 0; i < live.length; i++) for (let j = i + 1; j < live.length; j++) {
+    for (let t = 0; t <= horizon; t += 10) {
+      const a = at(live[i], t), b = at(live[j], t);
+      if (dist(a, b) < SEP_NM && Math.abs(a.alt - b.alt) < SEP_FT) { out.push([live[i], live[j]]); break; }
+    }
+  }
+  return out;
+}
+
 export function loadScenario(raw) {
   const fixes = Object.fromEntries(Object.entries(raw.fixes).map(([k, [x, y]]) => [k, { x, y }]));
   return { ...raw, fixes };
@@ -166,6 +232,27 @@ export class Game {
     this.penalties = []; // {t, text, pts}
     this.transmissions = []; // {t, text, cs, issues, standard}
     this.inConflict = new Set();
+    this.stca = new Set();
+    this.rng = Math.random;
+    this.errRate = raw.readbackErrors ?? 0.15; // share of instructions the pilot mishears
+  }
+
+  // Pilot reply incl. readback-error bookkeeping: correcting the same kind of instruction counts as caught.
+  reply(ac, instructions) {
+    const pending = ac.rbErr;
+    const rb = readback(ac, instructions, this.sc, { rng: this.rng, errRate: pending ? 0 : this.errRate });
+    if (pending && instructions.some(i => GROUP[i.kind] === pending.group)) {
+      this.penalise(`caught ${ac.cs}'s wrong readback (${pending.group} ${pending.flown} instead of ${pending.said})`, 20);
+      ac.rbErr = null;
+    }
+    if (ac.rbErr && ac.rbErr.t === null) ac.rbErr.t = this.t;
+    if (rb.startsWith('Say again')) this.penalise(`${ac.cs} did not understand, said "say again"`, -10);
+    return rb;
+  }
+
+  missedReadback(ac) {
+    this.penalise(`missed ${ac.cs}'s wrong readback (${ac.rbErr.group} ${ac.rbErr.flown} instead of ${ac.rbErr.said})`, -30);
+    ac.rbErr = null;
   }
 
   // Advances one step. Returns events: {type:'call'|'conflict'|'exit', ...}
@@ -186,9 +273,19 @@ export class Game {
       if (!this.inConflict.has(key)) { this.penalise(`separation lost: ${key}`, -100); ev.push({ type: 'conflict', a, b }); }
     }
     this.inConflict = now;
+    const stca = new Set();
+    for (const [a, b] of stcaPairs(this.acs, this.sc)) {
+      const key = [a.cs, b.cs].sort().join('/');
+      if (now.has(key)) continue;
+      stca.add(key);
+      if (!this.stca.has(key)) ev.push({ type: 'stca', a, b });
+    }
+    this.stca = stca;
+    for (const ac of this.acs) if (ac.rbErr?.t != null && this.t - ac.rbErr.t > 60) this.missedReadback(ac);
     for (const ac of [...this.acs]) {
       // gone: beyond the boundary, after its first call, and moving away from CAP
       if (ac.called && Math.hypot(ac.x, ac.y) > this.sc.radius + 3 && Math.abs(turnDiff(ac.hdg, brg(O, ac))) < 90) {
+        if (ac.rbErr) this.missedReadback(ac);
         const r = exitResult(ac, this.sc);
         this.results.push(r);
         this.acs.splice(this.acs.indexOf(ac), 1);

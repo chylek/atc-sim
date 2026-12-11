@@ -40,6 +40,21 @@ Understanding is deliberately lenient: "Skytravel 24 go down to 150" still gets 
 deviation from ICAO phraseology costs points and appears in the debrief, next to the
 correct phrasing.
 
+## Radar
+
+- **Label:** callsign / FL, trend arrow, cleared level, X = exit level / ground speed ÷10, next fix or
+  H = assigned heading, S = assigned speed.
+- **Extended label** (hover, or tap to pin): type/wake category, squawk, and Mode S downlinked selected
+  level (SFL), heading and IAS.
+- **⚠ SFL/SHDG/SSPD** in amber: what the pilot selected differs from your clearance (a cleared-level
+  adherence check). This is how a wrong readback you missed shows up.
+- **STCA** (orange): straight-line prediction of a loss of separation within 2 minutes. Red means it has
+  already happened.
+- **Measure:** range/bearing line between two points or aircraft. An end snapped to an aircraft follows it.
+
+Pilots mishear about 15 % of level/heading/speed instructions. They read back the wrong value and fly
+it. `?errors=0.5` in the URL sets the rate.
+
 ## Scoring
 
 Each flight is worth +100 if it leaves at its exit level over its exit fix and has been
@@ -52,3 +67,6 @@ transferred to the right frequency. Deductions:
 - −100: each loss of separation
 - −10: each "say again"
 - −5: each phraseology issue
+- −30: each wrong readback not corrected within 60 s
+
+Bonus: +20 for each wrong readback you catch and correct.

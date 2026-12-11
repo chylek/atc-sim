@@ -1,7 +1,7 @@
 // node test/sim.test.mjs  — asserts the sim, pilot and scoring logic.
 import assert from 'node:assert/strict';
 import rose from '../scenarios/rose1.js';
-import { Game, spawn, step, apply, readback, exitResult, loadScenario, normFreq, spokenCs, initialCall, conflictPairs } from '../sim.js';
+import { Game, spawn, step, apply, readback, exitResult, loadScenario, normFreq, spokenCs, initialCall, conflictPairs, stcaPairs, mismatches } from '../sim.js';
 
 const sc = loadScenario(rose);
 const f = rose.flights[0]; // TVS024 GPZ CAP KLF FL250 -> exit FL150
@@ -60,6 +60,37 @@ a.x = 0; a.y = 0; b.x = 3; b.y = 0;
 assert.equal(conflictPairs([a, b], sc).length, 1);
 b.alt = 24000;
 assert.equal(conflictPairs([a, b], sc).length, 0);
+
+// readback error: forced by rng=0 -> level read back and flown 10 FL off, label keeps the cleared level
+{
+  const g = new Game(rose); g.rng = () => 0; g.errRate = 1;
+  const ac = spawn(rose.flights[0], g.sc); g.acs.push(ac);
+  const rb = g.reply(ac, [{ kind: 'descend', value: '150' }]);
+  assert.equal(rb, 'descend flight level one four zero, Skytravel zero two four');
+  assert.equal(ac.cfl, 15000); assert.equal(ac.tgtAlt, 14000);
+  assert.deepEqual(mismatches(ac), ['SFL140']);
+  // controller corrects: caught (+20), pilot complies, no new error while correcting
+  g.reply(ac, [{ kind: 'descend', value: '150' }]);
+  assert.equal(ac.tgtAlt, 15000); assert.deepEqual(mismatches(ac), []);
+  assert.equal(g.penalties.at(-1).pts, 20);
+  // missed: 60+ s without a correction costs 30
+  g.reply(ac, [{ kind: 'turn_left', value: '090' }]);
+  assert.equal(ac.tgtHdg, 70); assert.equal(ac.asgHdg, 90); assert.deepEqual(mismatches(ac), ['SHDG070']);
+  for (let i = 0; i < 61; i++) g.tick(1);
+  assert.ok(g.penalties.some(p => p.pts === -30 && p.text.includes('heading 070 instead of 090')));
+  assert.equal(ac.rbErr, null);
+}
+
+// STCA: head-on at the same level 15 NM apart -> predicted within 2 min, not yet a conflict
+{
+  const a = spawn(rose.flights[0], sc), b = spawn(rose.flights[1], sc);
+  Object.assign(a, { x: -7.5, y: 0, hdg: 90, spd: 300 });
+  Object.assign(b, { x: 7.5, y: 0, hdg: 270, spd: 300, alt: 25000, tgtAlt: 25000 });
+  assert.equal(conflictPairs([a, b], sc).length, 0);
+  assert.equal(stcaPairs([a, b], sc).length, 1);
+  b.alt = b.tgtAlt = 27000;
+  assert.equal(stcaPairs([a, b], sc).length, 0);
+}
 
 // whole scenario with no controller: every flight calls, exits unhandled; DLH3KM/TVS024 lose separation
 const g = new Game(rose);
