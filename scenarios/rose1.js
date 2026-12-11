@@ -14,12 +14,13 @@ export default {
   // t = sim seconds after start when the aircraft appears 10 NM outside its entry fix.
   // fl/spd = entry level and speed; exitFl = level it must leave the sector at.
   // perf: jet | prop | light. accent/voice drive the pilot's TTS voice.
-  // tel = ICAO Doc 8585 telephony designator (Czech Airlines is "CSA", spoken as letters); MTL/Metal is made up.
+  // tel = official telephony designator (ICAO Doc 8585 / FAA JO 7340.2J), telShort = a common local shortening
+  // the judge accepts without penalty (Prague ATC says "CSA" for CSA-LINES).
   flights: [
-    { t: 0, cs: 'CSA024', tel: 'CSA', type: 'A320', perf: 'jet', route: ['GPZ', 'CAP', 'KLF'], fl: 250, spd: 280, exitFl: 150, next: ['Prague Radar', '127.125'], voice: 'ash', accent: 'Czech' },
+    { t: 0, cs: 'CSA024', tel: 'CSA Lines', telShort: 'CSA', type: 'A320', perf: 'jet', route: ['GPZ', 'CAP', 'KLF'], fl: 250, spd: 280, exitFl: 150, next: ['Prague Radar', '127.125'], voice: 'ash', accent: 'Czech' },
     { t: 40, cs: 'DLH3KM', tel: 'Lufthansa', type: 'A321', perf: 'jet', route: ['ERL', 'CAP', 'WGM'], fl: 250, spd: 290, exitFl: 120, next: ['Vienna Radar', '134.440'], voice: 'onyx', accent: 'German' },
-    { t: 30, cs: 'MTL572', tel: 'Metal', type: 'SF34', perf: 'prop', route: ['KSC', 'CAP', 'BAY'], fl: 170, spd: 240, exitFl: 170, next: ['Bratislava Radar', '132.350'], voice: 'echo', accent: 'Slovak' },
-    { t: 90, cs: 'CSA719', tel: 'CSA', type: 'A319', perf: 'jet', route: ['BAY', 'CAP', 'KSC'], fl: 170, spd: 280, exitFl: 190, next: ['Munich Radar', '129.100'], voice: 'verse', accent: 'Czech' },
+    { t: 30, cs: 'MTL572', tel: 'Mitavia', type: 'SF34', perf: 'prop', route: ['KSC', 'CAP', 'BAY'], fl: 170, spd: 240, exitFl: 170, next: ['Bratislava Radar', '132.350'], voice: 'echo', accent: 'Latvian' },
+    { t: 90, cs: 'CSA719', tel: 'CSA Lines', telShort: 'CSA', type: 'A319', perf: 'jet', route: ['BAY', 'CAP', 'KSC'], fl: 170, spd: 280, exitFl: 190, next: ['Munich Radar', '129.100'], voice: 'verse', accent: 'Czech' },
     { t: 0, cs: 'OKHUA', tel: '', type: 'C172', perf: 'light', route: ['VOK', 'ERL'], fl: 70, spd: 125, exitFl: 70, next: ['Brno Information', '119.000'], voice: 'ballad', accent: 'Czech, private pilot' },
     { t: 180, cs: 'RYR2AB', tel: 'Ryanair', type: 'B738', perf: 'jet', route: ['LEG', 'CAP', 'VOK'], fl: 290, spd: 300, exitFl: 290, next: ['Prague Radar', '127.125'], voice: 'sage', accent: 'Irish' },
     { t: 200, cs: 'EZY45TR', tel: 'Easy', type: 'A320', perf: 'jet', route: ['NIT', 'CAP', 'FWE'], fl: 190, spd: 280, exitFl: 270, next: ['Prague Radar', '127.125'], voice: 'coral', accent: 'British' },

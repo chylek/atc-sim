@@ -30,7 +30,7 @@ No mic? Type transmissions into the text box instead.
 
 - `sim.js`: 1 s fixed-step kinematics (standard-rate turns, climb/descent rates,
   waypoint LNAV), pilot readbacks, separation checks (5 NM / 1000 ft), exit scoring.
-  Pure JS, tested by `node test/sim.test.mjs`.
+  Pure JS, tested by `node test/sim.test.mjs`. `test/nlu-live.mjs` checks callsign judging against the real API.
 - `speech.js`: OpenAI calls, a Web Audio radio chain (300–3000 Hz band-pass, clipping,
   hiss, squelch tail), push-to-talk recorder.
 - `app.js`: radar canvas, strips, radio queue, debrief.

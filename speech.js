@@ -75,7 +75,7 @@ The trainee is the radar controller. You get the speech-recognition transcript o
 export async function understand(text, traffic, sc, model = MODELS.nlu) {
   const ctx = `Sector: ${sc.station}, ${sc.freq}. Fixes: ${Object.keys(sc.fixes).join(', ')}.
 Traffic on frequency:
-${traffic.map(a => `- ${a.cs} (telephony "${a.spoken}"), ${a.type}, FL${Math.round(a.alt / 100)}${a.tgtAlt !== a.alt ? ` cleared FL${a.tgtAlt / 100}` : ''}, heading ${Math.round(a.hdg)}, ${Math.round(a.spd)} kt, route ${a.route.join(' ')}; next sector ${a.next.join(' ')}`).join('\n')}
+${traffic.map(a => `- ${a.cs} (telephony "${a.spoken}"${a.telShort ? `; the local shortening "${a.telShort} ${a.spoken.split(' ').slice(a.tel.split(' ').length).join(' ')}" is also correct, never flag it` : ''}), ${a.type}, FL${Math.round(a.alt / 100)}${a.tgtAlt !== a.alt ? ` cleared FL${a.tgtAlt / 100}` : ''}, heading ${Math.round(a.hdg)}, ${Math.round(a.spd)} kt, route ${a.route.join(' ')}; next sector ${a.next.join(' ')}`).join('\n')}
 
 Transcript: "${text}"`;
   const r = await post('/chat/completions', {
