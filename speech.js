@@ -3,7 +3,10 @@
 // ponytail: OpenAI only; Azure/ElevenLabs would be two more transcribe()/speak() variants.
 
 const API = 'https://api.openai.com/v1';
-export const MODELS = { asr: 'gpt-transcribe', nlu: 'gpt-5.6-sol', tts: 'gpt-4o-mini-tts' }; // picked 2026-12-11 on latency + phraseology-judging quality
+// Picked 2026-12-11. nlu must be fast (the pilot waits on it); judge only grades phraseology for the debrief,
+// runs in parallel and may be slower (gpt-6.x has no reasoning 'none', ~2-3 s at 'low').
+export const MODELS = { asr: 'gpt-transcribe', nlu: 'gpt-5.6-sol', judge: 'gpt-6.2-sol', tts: 'gpt-4o-mini-tts' };
+const EFFORT = { 'gpt-6.2-sol': 'low' };
 export const getKey = () => localStorage.getItem('atc.openaiKey') || '';
 export const setKey = k => localStorage.setItem('atc.openaiKey', k.trim());
 
@@ -65,16 +68,16 @@ The trainee is the radar controller. You get the speech-recognition transcript o
    frequency without "decimal" when spoken; several aircraft in one transmission; chatty or vague wording;
    telephony wrong (e.g. "CSA" instead of "Czech"). Do NOT report capitalisation, punctuation or whether numbers
    are written as digits (that is transcription formatting), nor single filler words. Empty list if correct.
-4. standard: the same message in correct ICAO phraseology, numbers spelled the radio way.`;
+4. standard: the same message in correct ICAO phraseology, numbers as plain words (zero one two three four five six seven eight niner, "decimal").`;
 
-export async function understand(text, traffic, sc) {
+export async function understand(text, traffic, sc, model = MODELS.nlu) {
   const ctx = `Sector: ${sc.station}, ${sc.freq}. Fixes: ${Object.keys(sc.fixes).join(', ')}.
 Traffic on frequency:
 ${traffic.map(a => `- ${a.cs} (telephony "${a.spoken}"), ${a.type}, FL${Math.round(a.alt / 100)}${a.tgtAlt !== a.alt ? ` cleared FL${a.tgtAlt / 100}` : ''}, heading ${Math.round(a.hdg)}, ${Math.round(a.spd)} kt, route ${a.route.join(' ')}; next sector ${a.next.join(' ')}`).join('\n')}
 
 Transcript: "${text}"`;
   const r = await post('/chat/completions', {
-    model: MODELS.nlu, reasoning_effort: 'none',
+    model, reasoning_effort: EFFORT[model] ?? 'none',
     messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: ctx }],
     response_format: { type: 'json_schema', json_schema: { name: 'atc', strict: true, schema: SCHEMA } },
   });

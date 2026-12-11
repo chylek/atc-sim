@@ -1,7 +1,7 @@
 // UI glue: radar scope, strips, push-to-talk, radio queue, debrief.
 import rose from './scenarios/rose1.js';
 import { Game, initialCall, readback, spokenCs, spell, vs } from './sim.js';
-import { transcribe, understand, speak, playRadio, audio, micStart, micStop, getKey, setKey } from './speech.js';
+import { MODELS, transcribe, understand, speak, playRadio, audio, micStart, micStop, getKey, setKey } from './speech.js';
 
 const $ = s => document.querySelector(s);
 const game = new Game(rose);
@@ -45,6 +45,7 @@ async function pump() {
 }
 
 // ---------- controller transmission ----------
+const judging = new Set(); // phraseology grades still in flight
 const onFreq = () => game.acs.filter(a => a.called && !a.handedOff);
 
 function asrPrompt() {
@@ -58,9 +59,13 @@ async function controllerSaid(text) {
   log('atc', 'ATC', text);
   const traffic = onFreq().map(a => ({ ...a, spoken: spokenCs(a) }));
   let res;
+  const judged = understand(text, traffic, sc, MODELS.judge); // slower, better phraseology grading, doesn't block the pilot
   try { res = await understand(text, traffic, sc); } catch (e) { return log('sys', 'NLU', e.message); }
-  game.transmissions.push({ t: game.t, text, ...res });
-  res.issues.forEach(i => game.penalise(`phraseology: ${i}`, -5));
+  const tx = { t: game.t, text, ...res };
+  game.transmissions.push(tx);
+  const grading = judged.then(j => { tx.issues = j.issues; tx.standard = j.standard; }, () => {}) // judge failed: keep the fast model's notes
+    .finally(() => { tx.issues.forEach(i => game.penalise(`phraseology: ${i}`, -5)); judging.delete(grading); });
+  judging.add(grading);
   const ac = game.acs.find(a => a.cs === res.callsign && !a.handedOff);
   const reply = (who, line) => pilotSays(who, line, 1500 + Math.random() * 1500);
   if (!ac) {
@@ -200,9 +205,10 @@ function draw() {
 requestAnimationFrame(draw);
 
 // ---------- debrief ----------
-function end() {
+async function end() {
   if (over) return;
   over = true; run(false);
+  await Promise.allSettled([...judging]);
   const sc0 = game.score, max = game.maxScore, pct = Math.max(0, Math.round(sc0 / max * 100));
   const stars = pct >= 90 ? '★★★' : pct >= 70 ? '★★☆' : pct >= 40 ? '★☆☆' : '☆☆☆';
   const best = Math.max(sc0, +(localStorage.getItem('atc.best.' + sc.name) ?? -Infinity));
