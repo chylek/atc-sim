@@ -1,0 +1,206 @@
+// Simulation, pilot behaviour and scoring. Pure JS, no DOM: runs in node for tests.
+// Units: NM, feet, knots, degrees, seconds. x east, y north, CAP at origin.
+
+const R2D = 180 / Math.PI;
+export const norm = d => ((d % 360) + 360) % 360;
+export const turnDiff = (from, to) => ((to - from + 540) % 360) - 180; // signed, + = right
+export const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+export const brg = (a, b) => norm(Math.atan2(b.x - a.x, b.y - a.y) * R2D);
+const O = { x: 0, y: 0 };
+
+const PERF = { // ft/min climb, ft/min descent, kt min/max, kt/s
+  jet: { roc: 2200, rod: 2200, min: 160, max: 340, acc: 1 },
+  prop: { roc: 1300, rod: 1500, min: 120, max: 260, acc: 0.7 },
+  light: { roc: 600, rod: 700, min: 70, max: 130, acc: 0.5 },
+};
+const TURN_RATE = 3; // deg/s, standard rate
+const SEP_NM = 5, SEP_FT = 1000;
+
+// ---------- spoken phraseology ----------
+const DIG = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'niner'];
+const ALPHA = Object.fromEntries('alfa bravo charlie delta echo foxtrot golf hotel india juliett kilo lima mike november oscar papa quebec romeo sierra tango uniform victor whiskey xray yankee zulu'
+  .split(' ').map((w, i) => [String.fromCharCode(65 + i), w]));
+export const spell = s => [...String(s).toUpperCase()].map(c => c === '.' ? 'decimal' : /\d/.test(c) ? DIG[c] : ALPHA[c] || c).join(' ');
+export const spokenCs = ac => ac.tel ? `${ac.tel} ${spell(ac.cs.slice(3))}` : spell(ac.cs);
+export const spokenFl = fl => `flight level ${spell(String(fl).padStart(3, '0'))}`;
+export const spokenHdg = h => spell(String(h).padStart(3, '0'));
+export const normFreq = f => { const n = parseFloat(String(f).replace(/decimal|,/gi, '.').replace(/[^\d.]/g, '')); return isNaN(n) ? '' : n.toFixed(3); };
+
+// ---------- aircraft ----------
+export function spawn(f, sc) {
+  const entry = sc.fixes[f.route[0]];
+  const b = brg(O, entry), d = Math.hypot(entry.x, entry.y) + 10;
+  const ac = {
+    ...f, plan: f.route, route: [...f.route], leg: 0, lnav: true, turn: null,
+    x: d * Math.sin(b / R2D), y: d * Math.cos(b / R2D), alt: f.fl * 100, spd: f.spd,
+    tgtAlt: f.fl * 100, tgtSpd: f.spd, trail: [], trailT: 0,
+    called: false, radarContact: false, handedOff: false, transferFreq: null,
+  };
+  ac.hdg = ac.tgtHdg = brg(ac, entry);
+  return ac;
+}
+
+export function step(ac, dt, fixes) {
+  const p = PERF[ac.perf];
+  if (ac.lnav && ac.leg < ac.route.length) {
+    const fx = fixes[ac.route[ac.leg]];
+    const d = dist(ac, fx), b = brg(ac, fx);
+    // fly-by: switch leg when close, or when the fix is already behind us
+    if (d < 1.5 || (d < 4 && Math.abs(turnDiff(ac.hdg, b)) > 100)) ac.leg++;
+    else { ac.tgtHdg = b; ac.turn = null; }
+  } else if (ac.lnav) ac.tgtHdg = Math.round(brg(O, fixes[ac.route.at(-1)])); // past the last fix: outbound radial
+
+  const need = ac.turn === 'L' ? norm(ac.hdg - ac.tgtHdg) : ac.turn === 'R' ? norm(ac.tgtHdg - ac.hdg) : Math.abs(turnDiff(ac.hdg, ac.tgtHdg));
+  const dir = ac.turn === 'L' ? -1 : ac.turn === 'R' ? 1 : Math.sign(turnDiff(ac.hdg, ac.tgtHdg));
+  if (need <= TURN_RATE * dt) { ac.hdg = ac.tgtHdg; ac.turn = null; } else ac.hdg = norm(ac.hdg + dir * TURN_RATE * dt);
+
+  const da = ac.tgtAlt - ac.alt, rate = (da > 0 ? p.roc : p.rod) / 60 * dt;
+  ac.alt = Math.abs(da) <= rate ? ac.tgtAlt : ac.alt + Math.sign(da) * rate;
+  const ds = ac.tgtSpd - ac.spd;
+  ac.spd = Math.abs(ds) <= p.acc * dt ? ac.tgtSpd : ac.spd + Math.sign(ds) * p.acc * dt;
+
+  const nm = ac.spd / 3600 * dt;
+  ac.x += Math.sin(ac.hdg / R2D) * nm;
+  ac.y += Math.cos(ac.hdg / R2D) * nm;
+  if ((ac.trailT += dt) >= 5) { ac.trailT = 0; ac.trail.push({ x: ac.x, y: ac.y }); if (ac.trail.length > 6) ac.trail.shift(); }
+}
+
+export const vs = ac => Math.sign(ac.tgtAlt - ac.alt); // -1 descending, 0 level, 1 climbing
+
+// ---------- pilot ----------
+export function initialCall(ac, sc) {
+  const lvl = vs(ac) ? `passing ${spokenFl(Math.round(ac.alt / 100))}, ${vs(ac) > 0 ? 'climbing' : 'descending'} ${spokenFl(ac.tgtAlt / 100)}` : spokenFl(ac.alt / 100);
+  return `${sc.station}, ${spokenCs(ac)}, ${lvl}`;
+}
+
+const toFl = v => { const n = parseInt(String(v).replace(/\D/g, ''), 10); return n >= 1000 ? Math.round(n / 100) : n; };
+
+// Applies one understood instruction. Returns the readback fragment ('' = nothing to read back).
+export function apply(ac, ins, sc) {
+  const p = PERF[ac.perf], v = String(ins.value ?? '').trim();
+  switch (ins.kind) {
+    case 'heading': case 'turn_left': case 'turn_right': {
+      const h = parseInt(v, 10);
+      if (!(h >= 1 && h <= 360)) return 'say again heading';
+      ac.lnav = false; ac.tgtHdg = h % 360; ac.turn = ins.kind === 'turn_left' ? 'L' : ins.kind === 'turn_right' ? 'R' : null;
+      return `${ac.turn ? `turn ${ac.turn === 'L' ? 'left' : 'right'} ` : ''}heading ${spokenHdg(h)}`;
+    }
+    case 'climb': case 'descend': case 'maintain_level': {
+      const fl = toFl(v);
+      if (!(fl >= 10 && fl <= 450)) return 'say again level';
+      const verb = fl * 100 > ac.alt + 50 ? 'climb' : fl * 100 < ac.alt - 50 ? 'descend' : 'maintain';
+      if (ins.kind !== 'maintain_level' && verb !== 'maintain' && verb !== ins.kind) return `confirm ${ins.kind} ${spokenFl(fl)}`;
+      ac.tgtAlt = fl * 100;
+      return `${verb} ${spokenFl(fl)}`;
+    }
+    case 'speed': {
+      const s = parseInt(v, 10);
+      if (!(s >= p.min && s <= p.max)) return `unable speed ${spell(s || 0)}`;
+      ac.tgtSpd = s;
+      return `speed ${spell(s)} knots`;
+    }
+    case 'resume_speed': ac.tgtSpd = ac.spd0 ?? ac.tgtSpd; return 'resume normal speed';
+    case 'direct': {
+      const fix = v.toUpperCase();
+      if (!sc.fixes[fix]) return `say again fix`;
+      const i = ac.plan.indexOf(fix);
+      ac.route = i >= 0 ? ac.plan.slice(i) : [fix, ac.plan.at(-1)];
+      ac.leg = 0; ac.lnav = true; ac.turn = null;
+      return `direct ${spell(fix)}`;
+    }
+    case 'resume_navigation': ac.lnav = true; ac.turn = null; return `resuming own navigation${ac.route[ac.leg] ? `, direct ${spell(ac.route[ac.leg])}` : ''}`;
+    case 'contact': {
+      const f = normFreq(v);
+      if (!f) return 'say again frequency';
+      ac.handedOff = true; ac.transferFreq = f;
+      return `${spell(f.replace(/0+$/, '').replace(/\.$/, ''))}, good day`;
+    }
+    case 'radar_contact': ac.radarContact = true; return '';
+    case 'say_level': return vs(ac) ? `passing ${spokenFl(Math.round(ac.alt / 100))} for ${spokenFl(ac.tgtAlt / 100)}` : `maintaining ${spokenFl(Math.round(ac.alt / 100))}`;
+    case 'say_heading': return `heading ${spokenHdg(Math.round(ac.hdg) || 360)}`;
+    default: return null; // not understood
+  }
+}
+
+// Builds the pilot's whole reply to one controller transmission.
+export function readback(ac, instructions, sc) {
+  const parts = instructions.map(i => apply(ac, i, sc));
+  if (!parts.length || parts.every(p => p === null)) return `Say again, ${spokenCs(ac)}`;
+  const said = parts.filter(Boolean);
+  return said.length ? `${said.join(', ')}, ${spokenCs(ac)}` : spokenCs(ac);
+}
+
+// ---------- game ----------
+export function exitResult(ac, sc) {
+  const exitFix = sc.fixes[ac.plan.at(-1)], items = [];
+  if (!ac.handedOff) items.push(['left the sector without transfer', -50]);
+  else if (ac.transferFreq !== normFreq(ac.next[1])) items.push([`transferred to ${ac.transferFreq}, should be ${ac.next[0]} ${ac.next[1]}`, -30]);
+  const fl = Math.round(ac.alt / 100);
+  if (Math.abs(ac.alt - ac.exitFl * 100) > 300) items.push([`exited at FL${fl}, should be FL${ac.exitFl}`, -50]);
+  if (Math.abs(turnDiff(brg(O, ac), brg(O, exitFix))) > 25) items.push([`exited away from ${ac.plan.at(-1)}`, -30]);
+  return { cs: ac.cs, items, pts: 100 + items.reduce((s, [, p]) => s + p, 0) };
+}
+
+export function conflictPairs(acs, sc) {
+  const live = acs.filter(a => Math.hypot(a.x, a.y) <= sc.radius);
+  const out = [];
+  for (let i = 0; i < live.length; i++) for (let j = i + 1; j < live.length; j++) {
+    const a = live[i], b = live[j];
+    if (dist(a, b) < SEP_NM && Math.abs(a.alt - b.alt) < SEP_FT) out.push([a, b]);
+  }
+  return out;
+}
+
+export function loadScenario(raw) {
+  const fixes = Object.fromEntries(Object.entries(raw.fixes).map(([k, [x, y]]) => [k, { x, y }]));
+  return { ...raw, fixes };
+}
+
+export class Game {
+  constructor(raw) {
+    this.sc = loadScenario(raw);
+    this.t = 0;
+    this.pending = [...this.sc.flights].sort((a, b) => a.t - b.t);
+    this.acs = [];
+    this.results = []; // exit results
+    this.penalties = []; // {t, text, pts}
+    this.transmissions = []; // {t, text, cs, issues, standard}
+    this.inConflict = new Set();
+  }
+
+  // Advances one step. Returns events: {type:'call'|'conflict'|'exit', ...}
+  tick(dt = 1) {
+    const ev = [];
+    this.t += dt;
+    while (this.pending.length && this.pending[0].t <= this.t) {
+      const ac = spawn(this.pending.shift(), this.sc); ac.spd0 = ac.spd; this.acs.push(ac);
+    }
+    for (const ac of this.acs) {
+      step(ac, dt, this.sc.fixes);
+      if (!ac.called && Math.hypot(ac.x, ac.y) <= this.sc.radius) { ac.called = true; ev.push({ type: 'call', ac }); }
+    }
+    const now = new Set();
+    for (const [a, b] of conflictPairs(this.acs, this.sc)) {
+      const key = [a.cs, b.cs].sort().join('/');
+      now.add(key);
+      if (!this.inConflict.has(key)) { this.penalise(`separation lost: ${key}`, -100); ev.push({ type: 'conflict', a, b }); }
+    }
+    this.inConflict = now;
+    for (const ac of [...this.acs]) {
+      // gone: beyond the boundary, after its first call, and moving away from CAP
+      if (ac.called && Math.hypot(ac.x, ac.y) > this.sc.radius + 3 && Math.abs(turnDiff(ac.hdg, brg(O, ac))) < 90) {
+        const r = exitResult(ac, this.sc);
+        this.results.push(r);
+        this.acs.splice(this.acs.indexOf(ac), 1);
+        ev.push({ type: 'exit', ac, result: r });
+      }
+    }
+    return ev;
+  }
+
+  penalise(text, pts) { this.penalties.push({ t: this.t, text, pts }); }
+  get conflicts() { return this.inConflict; }
+  get finished() { return !this.pending.length && !this.acs.length; }
+  get score() { return this.results.reduce((s, r) => s + r.pts, 0) + this.penalties.reduce((s, p) => s + p.pts, 0); }
+  get maxScore() { return this.sc.flights.length * 100; }
+}

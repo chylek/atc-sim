@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Pseudo-pilot · ATC radar trainer</title>
+<style>
+  :root { --bg:#0b0f14; --panel:#121820; --line:#243040; --fg:#d6e2ee; --dim:#7d8a99; --acc:#3fb950; --warn:#f85149; --info:#58a6ff; }
+  * { box-sizing: border-box; }
+  body { margin:0; height:100vh; display:flex; flex-direction:column; background:var(--bg); color:var(--fg); font:14px/1.35 system-ui, sans-serif; }
+  header { display:flex; gap:.6rem; align-items:center; padding:.4rem .7rem; border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  header h1 { font-size:1rem; margin:0 .6rem 0 0; }
+  .mono { font-family: ui-monospace, Menlo, Consolas, monospace; }
+  button { background:#1b2430; color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:.35rem .7rem; font:inherit; cursor:pointer; }
+  button:hover { border-color:var(--dim); }
+  button.on { background:var(--info); color:#000; border-color:var(--info); }
+  #score { font-weight:700; color:var(--acc); }
+  main { flex:1; display:flex; min-height:0; }
+  #scope { flex:1; min-width:0; position:relative; }
+  canvas { position:absolute; inset:0; width:100%; height:100%; }
+  aside { width:360px; display:flex; flex-direction:column; gap:.5rem; padding:.5rem; border-left:1px solid var(--line); background:var(--panel); overflow:auto; }
+  aside h2 { font-size:.75rem; text-transform:uppercase; letter-spacing:.08em; color:var(--dim); margin:.3rem 0 .1rem; }
+  #ptt { padding:1rem; font-size:1.05rem; font-weight:700; user-select:none; touch-action:none; }
+  #ptt.rec { background:var(--warn); border-color:var(--warn); color:#000; }
+  #rx { padding:.4rem; border-radius:6px; border:1px solid var(--line); color:var(--dim); text-align:center; }
+  #rx.live { color:#000; background:var(--acc); border-color:var(--acc); }
+  #heard { min-height:2.6em; color:var(--fg); }
+  .strip { display:grid; grid-template-columns: 1fr auto; padding:.3rem .45rem; border:1px solid var(--line); border-left:4px solid var(--dim); border-radius:4px; margin-bottom:.3rem; font-size:.85rem; }
+  .strip.active { border-left-color:var(--acc); } .strip.gone { opacity:.45; } .strip.conflict { border-left-color:var(--warn); }
+  .strip b { font-family: ui-monospace, monospace; }
+  #log { font-size:.82rem; max-height:16rem; overflow:auto; }
+  #log div { padding:.1rem 0; border-bottom:1px solid #1a222c; }
+  #log .atc { color:var(--info); } #log .sys { color:var(--warn); }
+  #typed { width:100%; background:#0b0f14; color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:.4rem; font:inherit; }
+  dialog { background:var(--panel); color:var(--fg); border:1px solid var(--line); border-radius:10px; max-width:min(760px, 94vw); max-height:88vh; }
+  dialog::backdrop { background:#000a; }
+  dialog input { width:100%; padding:.45rem; background:#0b0f14; color:var(--fg); border:1px solid var(--line); border-radius:6px; font:inherit; }
+  table { border-collapse:collapse; width:100%; font-size:.85rem; } td, th { padding:.25rem .4rem; border-bottom:1px solid var(--line); text-align:left; vertical-align:top; }
+  .pts-neg { color:var(--warn); } .pts-pos { color:var(--acc); }
+  .big { font-size:2.4rem; font-weight:800; }
+  @media (max-width: 800px) { main { flex-direction:column; } #scope { min-height:55vh; } aside { width:auto; border-left:0; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Pseudo-pilot <span class="mono" id="scn"></span></h1>
+  <button id="start">Start</button>
+  <span><button data-speed="1" class="on">×1</button><button data-speed="2">×2</button><button data-speed="4">×4</button></span>
+  <button id="end">End</button>
+  <span class="mono" id="clock">00:00</span>
+  <span>Score <span id="score" class="mono">0</span></span>
+  <span style="flex:1"></span>
+  <label class="mono">vector <select id="vec"><option>0</option><option selected>1</option><option>2</option><option>3</option><option>5</option></select> min</label>
+  <button id="settings">API key</button>
+</header>
+<main>
+  <div id="scope"><canvas id="radar"></canvas></div>
+  <aside>
+    <button id="ptt">🎙 Hold SPACE to talk</button>
+    <div id="rx">Frequency quiet</div>
+    <div><h2>Recognised</h2><div id="heard" class="mono">–</div></div>
+    <input id="typed" placeholder="…or type a transmission and press Enter">
+    <h2>Flights</h2><div id="strips"></div>
+    <h2>Radio log</h2><div id="log"></div>
+  </aside>
+</main>
+
+<dialog id="keyDlg">
+  <h3>OpenAI API key</h3>
+  <p>Speech recognition, understanding and pilot voices run on your own OpenAI key. It is stored only in this
+    browser (localStorage) and sent only to <code>api.openai.com</code>. A 20-minute session costs roughly a few cents.</p>
+  <input id="keyIn" type="password" placeholder="sk-…" autocomplete="off">
+  <p><button id="keySave">Save</button> <button id="keyClose">Close</button></p>
+</dialog>
+
+<dialog id="debrief"></dialog>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>

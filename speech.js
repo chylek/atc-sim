@@ -1,0 +1,144 @@
+// Speech in/out and language understanding. Bring-your-own OpenAI key: it is kept in
+// localStorage and sent only to api.openai.com, straight from the browser (the API allows CORS).
+// ponytail: OpenAI only; Azure/ElevenLabs would be two more transcribe()/speak() variants.
+
+const API = 'https://api.openai.com/v1';
+export const MODELS = { asr: 'gpt-4o-transcribe', nlu: 'gpt-4.1', tts: 'gpt-4o-mini-tts' };
+export const getKey = () => localStorage.getItem('atc.openaiKey') || '';
+export const setKey = k => localStorage.setItem('atc.openaiKey', k.trim());
+
+async function post(path, body) {
+  const r = await fetch(API + path, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${getKey()}`, ...(body instanceof FormData ? {} : { 'Content-Type': 'application/json' }) },
+    body: body instanceof FormData ? body : JSON.stringify(body),
+  });
+  if (!r.ok) throw new Error(`${path} ${r.status}: ${(await r.text()).slice(0, 300)}`);
+  return r;
+}
+
+export async function transcribe(blob, prompt) {
+  const fd = new FormData();
+  const ext = blob.type.includes('mp4') ? 'mp4' : blob.type.includes('ogg') ? 'ogg' : 'webm';
+  fd.append('file', blob, `ptt.${ext}`);
+  fd.append('model', MODELS.asr);
+  fd.append('language', 'en');
+  fd.append('prompt', prompt);
+  return (await (await post('/audio/transcriptions', fd)).json()).text.trim();
+}
+
+const KINDS = ['heading', 'turn_left', 'turn_right', 'climb', 'descend', 'maintain_level', 'speed', 'resume_speed',
+  'direct', 'resume_navigation', 'contact', 'radar_contact', 'say_level', 'say_heading', 'other'];
+
+const SCHEMA = {
+  type: 'object', additionalProperties: false, required: ['callsign', 'instructions', 'issues', 'standard'],
+  properties: {
+    callsign: { type: ['string', 'null'], description: 'ICAO callsign from the traffic list, or null if it cannot be determined' },
+    instructions: {
+      type: 'array', items: {
+        type: 'object', additionalProperties: false, required: ['kind', 'value'],
+        properties: { kind: { type: 'string', enum: KINDS }, value: { type: 'string' } },
+      },
+    },
+    issues: { type: 'array', items: { type: 'string' } },
+    standard: { type: 'string' },
+  },
+};
+
+const SYSTEM = `You are the language-understanding module of an air traffic control radar trainer.
+The trainee is the radar controller. You get the speech-recognition transcript of ONE controller transmission
+(it may contain recognition errors) and the traffic on frequency.
+
+1. Decide which aircraft is addressed. Be lenient: match telephony callsigns fuzzily (partial, misheard digits,
+   ICAO letters vs. spelled). If you really cannot tell, callsign = null.
+2. Extract what the controller MEANS, even if the phrasing is colloquial or non-standard ("go up to 190",
+   "come left 270", "head over to KLF", "talk to Prague 127.125"). Values:
+   heading/turn_left/turn_right: degrees, 3 digits ("090"). turn_left/right only if a direction was given.
+   climb/descend/maintain_level: flight level as a number ("150"); an altitude in feet as feet ("6000").
+   speed: knots. direct: fix id from the list. contact: frequency "127.125".
+   radar_contact: "radar contact"/"identified". say_level/say_heading: the controller asks for them.
+   other: anything else (value = the words). No instructions at all → empty list.
+3. List deviations from ICAO standard phraseology (Doc 4444 / Doc 9432) as short English notes, e.g.:
+   callsign missing, or given only after the instruction (a callsign at the very start is correct; judge its
+   telephony separately); "go up/come down" instead of climb/descend; level without
+   "flight level"; "to" before a level (to/two ambiguity); climb used for a descent; heading without "heading";
+   frequency without "decimal" when spoken; several aircraft in one transmission; chatty or vague wording;
+   telephony wrong (e.g. "CSA" instead of "Czech"). Do NOT report capitalisation, punctuation or whether numbers
+   are written as digits (that is transcription formatting), nor single filler words. Empty list if correct.
+4. standard: the same message in correct ICAO phraseology, numbers spelled the radio way.`;
+
+export async function understand(text, traffic, sc) {
+  const ctx = `Sector: ${sc.station}, ${sc.freq}. Fixes: ${Object.keys(sc.fixes).join(', ')}.
+Traffic on frequency:
+${traffic.map(a => `- ${a.cs} (telephony "${a.spoken}"), ${a.type}, FL${Math.round(a.alt / 100)}${a.tgtAlt !== a.alt ? ` cleared FL${a.tgtAlt / 100}` : ''}, heading ${Math.round(a.hdg)}, ${Math.round(a.spd)} kt, route ${a.route.join(' ')}; next sector ${a.next.join(' ')}`).join('\n')}
+
+Transcript: "${text}"`;
+  const r = await post('/chat/completions', {
+    model: MODELS.nlu, temperature: 0,
+    messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: ctx }],
+    response_format: { type: 'json_schema', json_schema: { name: 'atc', strict: true, schema: SCHEMA } },
+  });
+  return JSON.parse((await r.json()).choices[0].message.content);
+}
+
+export async function speak(text, voice, accent) {
+  const r = await post('/audio/speech', {
+    model: MODELS.tts, voice, input: text, response_format: 'mp3',
+    instructions: `Airline pilot answering air traffic control on a VHF radio. ${accent} accent in English. Routine, quick, calm, clipped, slightly bored; no pauses between phrases.`,
+  });
+  return r.arrayBuffer();
+}
+
+// ---------- radio effect (Web Audio) ----------
+let ctx, noiseBuf;
+export const audio = () => (ctx ??= new AudioContext());
+
+function noise(c) {
+  if (noiseBuf) return noiseBuf;
+  noiseBuf = c.createBuffer(1, c.sampleRate * 2, c.sampleRate);
+  const d = noiseBuf.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  return noiseBuf;
+}
+
+const radioChain = (c, src) => {
+  const hp = new BiquadFilterNode(c, { type: 'highpass', frequency: 300 });
+  const lp = new BiquadFilterNode(c, { type: 'lowpass', frequency: 3000 });
+  const shaper = new WaveShaperNode(c, { curve: Float32Array.from({ length: 256 }, (_, i) => Math.tanh(3 * (i / 128 - 1))) });
+  src.connect(hp).connect(lp).connect(shaper);
+  return shaper;
+};
+
+// Plays mp3 bytes through band-pass + clipping + hiss + squelch tail. Resolves when done.
+export async function playRadio(bytes, level = 0.06) {
+  const c = audio();
+  const buf = await c.decodeAudioData(bytes);
+  const t0 = c.currentTime + 0.05, t1 = t0 + 0.12 + buf.duration;
+  const voice = new AudioBufferSourceNode(c, { buffer: buf });
+  radioChain(c, voice).connect(new GainNode(c, { gain: 0.7 })).connect(c.destination);
+  const hiss = new AudioBufferSourceNode(c, { buffer: noise(c), loop: true });
+  const g = new GainNode(c, { gain: 0 });
+  radioChain(c, hiss).connect(g).connect(c.destination);
+  g.gain.setValueAtTime(0.25, t0); g.gain.setValueAtTime(level, t0 + 0.04); // key-up click
+  g.gain.setValueAtTime(0.3, t1); g.gain.setValueAtTime(0, t1 + 0.15); // squelch tail
+  hiss.start(t0); hiss.stop(t1 + 0.2);
+  voice.start(t0 + 0.12);
+  await new Promise(res => { hiss.onended = res; });
+}
+
+// ---------- push-to-talk recorder ----------
+let stream, rec, chunks;
+export async function micStart() {
+  stream ??= await navigator.mediaDevices.getUserMedia({ audio: true });
+  chunks = [];
+  rec = new MediaRecorder(stream);
+  rec.ondataavailable = e => chunks.push(e.data);
+  rec.start();
+}
+export function micStop() {
+  return new Promise(res => {
+    if (!rec || rec.state === 'inactive') return res(null);
+    rec.onstop = () => res(new Blob(chunks, { type: rec.mimeType }));
+    rec.stop();
+  });
+}
