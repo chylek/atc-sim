@@ -1,10 +1,14 @@
 // ROSE 1: a star of airways through CAP. Coordinates in NM from CAP (x east, y north),
 // taken off the original 2015 aPP radar screen. All names are fictional.
 export default {
+  id: 'rose1',
   name: 'ROSE 1',
+  level: 'medium',
+  brief: 'Seven aircraft cross the sector through CAP. Two pairs are set up to lose separation over CAP: TVS024/DLH3KM at FL250 and MTL572/TVS719 head-on at FL170. Get everyone to their exit level and hand them over.',
   station: 'Rose Radar',
   freq: '128.475',
   radius: 45, // sector boundary, NM from CAP
+  airways: ['ERL', 'FWE', 'KLF', 'BAY', 'LEG', 'NIT', 'WGM', 'CDA', 'LDZ', 'KSC', 'GPZ', 'VOK'].map(f => ['CAP', f]),
   fixes: {
     CAP: [0, 0],
     ERL: [0, 40], FWE: [20, 35], KLF: [35, 20], BAY: [40, 0], LEG: [35, -20], NIT: [20, -35],

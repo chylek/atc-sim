@@ -26,6 +26,21 @@ localStorage and sent only to `api.openai.com`, straight from the browser.
 
 No mic? Type transmissions into the text box instead.
 
+## Scenarios
+
+Pick one from the header (`?s=<id>` in the URL also works).
+
+| id | level | what it trains |
+|---|---|---|
+| `rose0` | intro | three well-spaced aircraft: the call / radar contact / level change / transfer flow |
+| `rose1` | medium | star of airways through CAP, two set-up conflicts over the hub |
+| `luna2` | medium | grid of four airways, conflicts at three different crossings plus an overtake |
+| `tera3` | hard | arrival funnel: descend early, space everyone ≥5 NM at one exit fix, a departure climbing against the flow |
+
+A scenario is one JS file in `scenarios/` (fixes, airways, flights) listed in `scenarios/index.js`.
+`node test/scenarios.test.mjs` checks fixes, telephony (against `scenarios/telephony.js`, taken from FAA
+JO 7340.2P), and that each scenario plays through when left alone.
+
 ## How it works
 
 - `sim.js`: 1 s fixed-step kinematics (standard-rate turns, climb/descent rates,
@@ -34,7 +49,6 @@ No mic? Type transmissions into the text box instead.
 - `speech.js`: OpenAI calls, a Web Audio radio chain (300–3000 Hz band-pass, clipping,
   hiss, squelch tail), push-to-talk recorder.
 - `app.js`: radar canvas, strips, radio queue, debrief.
-- `scenarios/rose1.js`: fixes and flights. Copy it to make new exercises.
 
 Understanding is deliberately lenient: "Skytravel 24 go down to 150" still gets flown. Each
 deviation from ICAO phraseology costs points and appears in the debrief, next to the

@@ -1,16 +1,20 @@
 // UI glue: radar scope, strips, push-to-talk, radio queue, debrief.
-import rose from './scenarios/rose1.js';
+import SCENARIOS from './scenarios/index.js';
 import { Game, initialCall, spokenCs, spell, vs, dist, brg, mismatches } from './sim.js';
 import { MODELS, transcribe, understand, speak, playRadio, audio, micStart, micStop, getKey, setKey } from './speech.js';
 
 const $ = s => document.querySelector(s);
-const game = new Game(rose);
-const sc = game.sc;
 const q = new URLSearchParams(location.search);
+const scenario = SCENARIOS.find(s => s.id === (q.get('s') || localStorage.getItem('atc.scenario'))) || SCENARIOS[0];
+localStorage.setItem('atc.scenario', scenario.id);
+const game = new Game(scenario);
+const sc = game.sc;
 if (q.has('errors')) game.errRate = +q.get('errors'); // ?errors=0.5: share of misheard instructions (default 0.15)
 let speed = 1, timer = null, over = false, keying = false, keyT = 0;
 
-$('#scn').textContent = sc.name;
+$('#scn').innerHTML = SCENARIOS.map(s => `<option value="${s.id}" ${s === scenario ? 'selected' : ''}>${s.name} · ${s.level}</option>`).join('');
+$('#scn').onchange = e => { q.set('s', e.target.value); location.search = q; }; // fresh game for the new scenario
+$('#brief').textContent = sc.brief;
 
 // ---------- log ----------
 function log(cls, who, text) {
@@ -179,14 +183,13 @@ function draw() {
   g2.setLineDash([6, 6]); g2.strokeStyle = '#2d3e52';
   g2.beginPath(); g2.arc(cx, cy, sc.radius * s, 0, 7); g2.stroke(); g2.setLineDash([]);
 
-  const cap = sc.fixes.CAP;
   g2.strokeStyle = '#1f3a2e';
-  for (const [n, f] of Object.entries(sc.fixes)) if (Math.hypot(f.x, f.y) > 30) { g2.beginPath(); g2.moveTo(...P(cap)); g2.lineTo(...P(f)); g2.stroke(); }
+  for (const chain of sc.airways) { g2.beginPath(); chain.forEach((n, i) => g2[i ? 'lineTo' : 'moveTo'](...P(sc.fixes[n]))); g2.stroke(); }
   for (const [n, f] of Object.entries(sc.fixes)) {
-    const [x, y] = P(f), outer = Math.hypot(f.x, f.y) > 30;
+    const [x, y] = P(f);
     g2.fillStyle = g2.strokeStyle = '#4c7a62';
-    g2.beginPath();
-    if (outer || n === 'CAP') { g2.moveTo(x, y - 5); g2.lineTo(x + 4.5, y + 3); g2.lineTo(x - 4.5, y + 3); g2.closePath(); g2.fill(); }
+    g2.beginPath(); // airway fixes: triangles, other points: crosses
+    if (onAirway.has(n)) { g2.moveTo(x, y - 5); g2.lineTo(x + 4.5, y + 3); g2.lineTo(x - 4.5, y + 3); g2.closePath(); g2.fill(); }
     else { g2.moveTo(x - 3, y); g2.lineTo(x + 3, y); g2.moveTo(x, y - 3); g2.lineTo(x, y + 3); g2.stroke(); }
     g2.fillStyle = '#5f7f70'; g2.fillText(n, x - 9, y + 15);
   }
@@ -235,6 +238,8 @@ function draw() {
   requestAnimationFrame(draw);
 }
 requestAnimationFrame(draw);
+
+const onAirway = new Set(sc.airways.flat());
 
 // ---------- radar interaction: hover/tap = extended label, Measure = range/bearing line ----------
 const fl3 = n => String(Math.round(n) || (n === 0 ? 0 : 360)).padStart(3, '0');
