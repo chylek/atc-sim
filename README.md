@@ -39,13 +39,13 @@ No mic? Type transmissions into the text box instead.
 
 Pick one from the header (`?s=<id>` in the URL also works).
 
-| id      | level  | what it trains                                                                                             |
-| ------- | ------ | ---------------------------------------------------------------------------------------------------------- |
-| `rose0` | intro  | three well-spaced aircraft: the call / radar contact / level change / transfer flow                        |
-| `rose1` | medium | star of airways through CAP, two set-up conflicts over the hub                                             |
-| `luna2` | medium | grid of four airways, conflicts at three different crossings plus an overtake                              |
-| `tera3` | hard   | arrival funnel: descend early, space everyone ≥5 NM at one exit fix, a departure climbing against the flow |
-| `teraapp` | hard | **approach control**: vector arrivals onto the runway 24 ILS (feet on QNH below 5000 ft), cleared ILS, tower transfer; departures on a SID; 3 NM separation |
+| id        | level  | what it trains                                                                                                                                              |
+| --------- | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `rose0`   | intro  | three well-spaced aircraft: the call / radar contact / level change / transfer flow                                                                         |
+| `rose1`   | medium | star of airways through CAP, two set-up conflicts over the hub                                                                                              |
+| `luna2`   | medium | grid of four airways, conflicts at three different crossings plus an overtake                                                                               |
+| `tera3`   | hard   | arrival funnel: descend early, space everyone ≥5 NM at one exit fix, a departure climbing against the flow                                                  |
+| `teraapp` | hard   | **approach control**: vector arrivals onto the runway 24 ILS (feet on QNH below 5000 ft), cleared ILS, tower transfer; departures on a SID; 3 NM separation |
 
 A scenario is one JS file in `scenarios/` (fixes, airways, flights) listed in `scenarios/index.js`.
 `node test/scenarios.test.mjs` checks fixes, telephony (against `scenarios/telephony.js`, taken from FAA
@@ -84,6 +84,7 @@ correct phrasing.
   adherence check). This is how a wrong readback you missed shows up.
 - **STCA** (orange): straight-line prediction of a loss of separation within 2 minutes. Red means it has
   already happened.
+- **Labels** can be dragged (mouse or finger) to untangle holding stacks; a leader line keeps them attached.
 - **Measure:** range/bearing line between two points or aircraft. An end snapped to an aircraft follows it.
 
 - **Areas** (magenta, P/R/D/TRA with vertical limits and optional active time): entering one costs 100;
@@ -102,7 +103,7 @@ correct phrasing.
   "cleared ILS approach runway 24" arms the localizer (captured within 1 NM at ≤70° intercept), the glideslope
   is captured from below, too high at 4 NM means a go-around (−50); landing without a tower transfer −50;
   7 minutes in the hold and they divert (−100). Departures start airborne off the runway climbing to a stop
-  altitude. Everyone keeps 250 kt below FL100. The scenario generator does not produce approach scenarios yet.
+  altitude. Everyone keeps 250 kt below FL100. Ask the generator for "approach" / "ILS" / "airport" to get one.
 
 Pilots mishear about 15 % of level/heading/speed instructions. They read back the wrong value and fly
 it. `?errors=0.5` in the URL sets the rate.

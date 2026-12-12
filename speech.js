@@ -226,7 +226,7 @@ const GEN_MODEL = 'gpt-6.2-sol';
 const GEN_SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['name', 'station', 'freq', 'radius', 'brief', 'fixes', 'airways', 'flights', 'areas', 'weather', 'constraints'],
+  required: ['name', 'station', 'freq', 'radius', 'brief', 'fixes', 'airways', 'flights', 'areas', 'weather', 'constraints', 'approach'],
   properties: {
     name: { type: 'string', description: 'e.g. "VEGA 5": a 4-letter word and a digit' },
     station: { type: 'string', description: 'e.g. "Vega Radar"' },
@@ -298,12 +298,29 @@ const GEN_SCHEMA = {
         },
       },
     },
+    approach: {
+      type: ['object', 'null'],
+      additionalProperties: false,
+      required: ['airport', 'elev', 'ta', 'runway', 'thr_x', 'thr_y', 'hdg', 'tower_unit', 'tower_freq'],
+      properties: {
+        airport: { type: 'string' },
+        elev: { type: 'integer' },
+        ta: { type: 'integer' },
+        runway: { type: 'string' },
+        thr_x: { type: 'number' },
+        thr_y: { type: 'number' },
+        hdg: { type: 'integer' },
+        tower_unit: { type: 'string' },
+        tower_freq: { type: 'string' },
+      },
+    },
     flights: {
       type: 'array',
       items: {
         type: 'object',
         additionalProperties: false,
         required: [
+          'role',
           't',
           'cs',
           'type',
@@ -320,6 +337,7 @@ const GEN_SCHEMA = {
           'emergency',
         ],
         properties: {
+          role: { type: 'string', enum: ['overflight', 'arrival', 'departure'] },
           t: { type: 'integer' },
           cs: { type: 'string' },
           type: { type: 'string' },
@@ -377,6 +395,15 @@ Use ONLY these designators: ${Object.entries(tel)
   .join(', ')}.
 Light aircraft: a 5-letter registration like OKHUA (no designator). next_unit/next_freq: the adjacent unit
 the flight is handed to (e.g. "Prague Radar", "127.125"). accent: matching the airline's country.
+APPROACH scenarios (only when the trainee asks for approach, arrivals, ILS, an airport or departures; else approach = null):
+the trainee is "<Name> Approach". approach = airport name, elev ft, ta (transition altitude, e.g. 5000), one runway id
+(e.g. "24" = heading 240), its threshold thr_x/thr_y near the centre, hdg = runway heading, tower unit/freq (118.100).
+Aircraft land flying hdg; the final approach extends from the threshold in the OPPOSITE direction (hdg+180) for 15 NM:
+keep it clear of fixes. Arrivals (role arrival): route = boundary entry fix -> an IAF 10-18 NM from the airport beside
+the final (not on it); they orbit at the IAF until vectored; fl = entry FL100-150 (number, e.g. 120); exitFl = fl.
+Departures (role departure): they start airborne over the runway flying hdg; route = a fix 8-15 NM out roughly along hdg
+-> a boundary exit fix; fl = initial climb altitude in hundreds of feet (e.g. 50 = 5000 ft); exitFl = FL120-200;
+next_unit = the en-route radar. 4-7 arrivals, 1-3 departures; radius 30-40. Overflights only on en-route scenarios.
 intro = 2-3 flights, no conflicts; medium = 5-7 flights, 2-3 conflicts; hard = 7-9 flights, 3-5 conflicts or a tight merge.
 Optional elements (use them when the trainee asks, sometimes on medium/hard; otherwise empty lists):
 - areas: restricted/danger/prohibited/TRA polygons (3-12 points, NM), vertical limits floor-ceiling in FL, optional active
@@ -404,7 +431,21 @@ export async function generateScenario(request, level, tel, feedback = '') {
     response_format: { type: 'json_schema', json_schema: { name: 'scenario', strict: true, schema: GEN_SCHEMA } },
   });
   const g = JSON.parse((await r.json()).choices[0].message.content);
+  const a = g.approach;
+  const app = a && {
+    kind: 'approach',
+    ta: a.ta,
+    sepNm: 3,
+    airport: {
+      name: a.airport,
+      elev: a.elev,
+      missed: Math.max(3000, Math.ceil((a.elev + 3000) / 1000) * 1000),
+      tower: [a.tower_unit, a.tower_freq],
+      runways: [{ id: a.runway, thr: [a.thr_x, a.thr_y], hdg: a.hdg }],
+    },
+  };
   return {
+    ...app,
     id: `c${Date.now().toString(36)}`,
     name: g.name,
     level,
@@ -422,11 +463,13 @@ export async function generateScenario(request, level, tel, feedback = '') {
     })),
     weather: g.weather.map(({ dx, dy, ...w }) => ({ ...w, drift: [dx, dy] })),
     constraints: g.constraints.map(c => Object.fromEntries(Object.entries(c).filter(([, v]) => v != null))),
-    flights: g.flights.map(({ next_unit, next_freq, ...f }) => ({
+    flights: g.flights.map(({ next_unit, next_freq, role, ...f }) => ({
       ...f,
+      ...(app && role === 'arrival' && { land: a.runway, exitFl: undefined }),
+      ...(app && role === 'departure' && { depart: a.runway }),
       cs: f.cs.toUpperCase(),
       tel: telCase(tel[f.cs.slice(0, 3).toUpperCase()]),
-      next: [next_unit, next_freq],
+      ...(!(app && role === 'arrival') && { next: [next_unit, next_freq] }),
       requests: f.requests.map(r => ({ after: r.after, kind: r.kind, value: r.kind === 'direct' ? r.fix : r.fl })),
       ...(f.emergency && { emergency: f.emergency }),
     })),

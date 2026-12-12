@@ -185,7 +185,9 @@ export function step(ac, dt, fixes) {
 
   const da = ac.tgtAlt - ac.alt,
     rate = ((da > 0 ? p.roc : (ac.emgRod ?? p.rod)) / 60) * dt;
+  const a0 = ac.alt;
   ac.alt = Math.abs(da) <= rate ? ac.tgtAlt : ac.alt + Math.sign(da) * rate;
+  ac.vrate = (ac.alt - a0) / dt; // ft/s actually flown (Mode C trend), also on the glideslope
   const ds = Math.min(ac.tgtSpd, ac.alt < 10000 ? 250 : Number.POSITIVE_INFINITY) - ac.spd; // 250 kt below FL100
   ac.spd = Math.abs(ds) <= p.acc * dt ? ac.spd + ds : ac.spd + Math.sign(ds) * p.acc * dt;
 

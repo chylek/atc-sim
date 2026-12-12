@@ -1,7 +1,7 @@
 // UI glue: radar scope, strips, push-to-talk, radio queue, debrief.
 import BUILTIN from './scenarios/index.js';
 import TEL from './scenarios/telephony.js';
-import { areaActive, brg, dist, Game, initialCall, mismatches, playthrough, spell, spokenCs, validateScenario, vs } from './sim.js';
+import { areaActive, brg, dist, Game, initialCall, mismatches, playthrough, spell, spokenCs, validateScenario } from './sim.js';
 import {
   audio,
   forgetKey,
@@ -446,6 +446,7 @@ function draw() {
   const stca = new Set([...game.stca].flatMap(k => k.split('/')));
   view = { s, cx, cy };
   const hover = nearestAc(mouse);
+  labelBoxes = [];
   for (const a of game.acs) {
     const col = conf.has(a.cs)
       ? '#f85149'
@@ -480,7 +481,7 @@ function draw() {
     }
     // label: callsign / FL trend CFL XFL / GS÷10 next-fix-or-heading assigned-speed; extended on hover or tap
     const ext = hover === a || pinned.has(a.cs);
-    const trend = ['↓', '=', '↑'][vs(a) + 1];
+    const trend = a.vrate > 0.5 ? '↑' : a.vrate < -0.5 ? '↓' : '=';
     const cfl = Math.abs(a.cfl - a.alt) > 50 ? fl3(a.cfl / 100) : '';
     const onIls = a.appr && a.appr.state !== 'armed';
     const next = onIls ? `RWY${a.land}` : a.lnav ? (a.route[a.leg] ?? a.route.at(-1)) : `H${fl3(a.asgHdg ?? a.tgtHdg)}`;
@@ -502,10 +503,23 @@ function draw() {
         `REQ ${rq.kind === 'weather' ? `WX ${rq.side}${rq.value}` : rq.kind === 'level' ? `FL${fl3(rq.value)}` : rq.value}`,
         '#58a6ff',
       ]);
+    // label at its (possibly dragged) offset; a leader line once it has been moved away from the symbol
+    const off = labelOff.get(a.cs) || { dx: 9, dy: -12 };
+    const lx = x + off.dx;
+    const ly = y + off.dy;
+    const w = Math.max(...lines.map(([l]) => g2.measureText(l).width));
+    if (Math.hypot(off.dx - 9, off.dy + 12) > 4) {
+      g2.strokeStyle = col;
+      g2.beginPath();
+      g2.moveTo(x, y);
+      g2.lineTo(lx + (off.dx < 0 ? w : 0), ly - 6);
+      g2.stroke();
+    }
     lines.forEach(([l, c], i) => {
       g2.fillStyle = c;
-      g2.fillText(l, x + 9, y - 12 + i * 12);
+      g2.fillText(l, lx, ly + i * 12);
     });
+    labelBoxes.push({ cs: a.cs, x: lx, y: ly - 10, w, h: lines.length * 12 });
   }
 
   // range/bearing lines
@@ -559,13 +573,38 @@ const canvasXY = e => {
   const r = cv.getBoundingClientRect();
   return [e.clientX - r.left, e.clientY - r.top];
 };
+// drag a label (mouse or finger) to untangle stacks; the offset sticks to that aircraft
+const labelOff = new Map();
+let labelBoxes = [];
+let drag = null;
+cv.addEventListener('pointerdown', e => {
+  if (measuring) return;
+  const [mx, my] = canvasXY(e);
+  const box = labelBoxes.findLast(b => mx >= b.x && mx <= b.x + b.w && my >= b.y && my <= b.y + b.h);
+  if (!box) return;
+  drag = { cs: box.cs, mx, my, off: { ...(labelOff.get(box.cs) || { dx: 9, dy: -12 }) }, moved: false };
+  cv.setPointerCapture(e.pointerId);
+});
 cv.addEventListener('pointermove', e => {
   mouse = canvasXY(e);
+  if (!drag) return;
+  const [mx, my] = mouse;
+  if (Math.hypot(mx - drag.mx, my - drag.my) > 3) drag.moved = true;
+  labelOff.set(drag.cs, { dx: drag.off.dx + mx - drag.mx, dy: drag.off.dy + my - drag.my });
 });
+cv.addEventListener('pointerup', () => {
+  if (drag?.moved) suppressClick = true; // a drag is not a tap-to-pin
+  drag = null;
+});
+let suppressClick = false;
 cv.addEventListener('pointerleave', () => {
   mouse = null;
 });
 cv.addEventListener('click', e => {
+  if (suppressClick) {
+    suppressClick = false;
+    return;
+  }
   const m = canvasXY(e),
     ac = nearestAc(m);
   if (!measuring) {

@@ -56,6 +56,8 @@ const onBase = ac => {
   assert.equal(g.reply(ac, [{ kind: 'descend', value: '3000ft' }]), 'descend altitude three thousand feet, Skytravel eight two alfa');
   for (let i = 0; i < 400 && ac.appr.state !== 'gs'; i++) g.tick(1);
   assert.equal(ac.appr.state, 'gs', 'localizer then glideslope captured');
+  for (let i = 0; i < 20; i++) g.tick(1);
+  assert.ok(ac.vrate < -5, 'descending on the glideslope shows as descending (trend arrow)');
   assert.ok(Math.abs(ilsGeometry(ac, g.sc, r24).xtk) < 0.3, 'established on the centreline');
   g.reply(ac, [{ kind: 'contact', value: '118.100' }]);
   const ev = run(g, 600, e => e.type === 'landed');
