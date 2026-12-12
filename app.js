@@ -747,6 +747,18 @@ $('#scnDelete').onclick = () => {
   playScenario(BUILTIN[0].id);
 };
 
+// ---------- phraseology quick reference: modal (iframe of phraseology.html) or its own tab ----------
+const openRef = () => {
+  if (!$('#refFrame').getAttribute('src')) $('#refFrame').src = 'phraseology.html'; // loaded on first open
+  $('#refDlg').showModal();
+};
+$('#refBtn').onclick = openRef;
+$('#refClose').onclick = () => $('#refDlg').close();
+$('#refPop').onclick = () => $('#refDlg').close();
+addEventListener('keydown', e => {
+  if (e.key === '?' && !typing()) openRef();
+});
+
 // ---------- settings ----------
 function openKeyDlg() {
   keyUi();

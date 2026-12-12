@@ -106,14 +106,16 @@ The trainee is the radar controller. You get the speech-recognition transcript o
 3. List deviations from ICAO standard phraseology (Doc 4444 / Doc 9432) as short English notes, e.g.:
    callsign missing, or given only after the instruction (a callsign at the very start is correct; judge its
    telephony separately); "go up/come down" instead of climb/descend; level without
-   "flight level"; "to" before a level (to/two ambiguity); climb used for a descent; heading without "heading";
+   "flight level"; climb used for a descent; heading without "heading";
    frequency without "decimal" when spoken; several aircraft in one transmission; chatty or vague wording;
    the controller's FIRST reply to an aircraft marked "awaiting first reply" must be its call sign followed by the unit
    ("Skytravel zero two four, Rose Radar, ..."; Annex 10 Table 5-3): flag a missing unit name only then. On later
    transmissions the unit name is optional (5.2.1.7.1.2): never flag its presence or absence;
    telephony designator other than the one in the traffic list (e.g. "DLH" or "Delta Lima Hotel" for "Lufthansa");
    airline call signs (designator + flight number) have no abbreviated form, so dropping the designator counts,
-   but an omitted leading zero ("Skytravel two four" for TVS024) does not. Do NOT report capitalisation, punctuation or whether numbers
+   but an omitted leading zero ("Skytravel two four" for TVS024) does not. "climb/descend TO flight
+   level 330" is ICAO (Doc 4444 12.3.1.2) and "climb flight level 330" a common regional variant: accept both, never flag
+   either. Do NOT report capitalisation, punctuation or whether numbers
    are written as digits (that is transcription formatting), nor single filler words. Empty list if correct.
 4. standard: the same message in correct ICAO phraseology, numbers as plain words (zero one two three four five six seven eight niner, "decimal").`;
 

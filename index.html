@@ -16,6 +16,7 @@
   .mono { font-family: ui-monospace, Menlo, Consolas, monospace; }
   button { background:#1b2430; color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:.35rem .7rem; font:inherit; cursor:pointer; }
   button:hover { border-color:var(--dim); }
+  .btnlink { background:#1b2430; color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:.35rem .7rem; text-decoration:none; }
   button.on { background:var(--info); color:#000; border-color:var(--info); }
   #score { font-weight:700; color:var(--acc); }
   main { flex:1; display:flex; min-height:0; }
@@ -58,6 +59,7 @@
   <span style="flex:1"></span>
   <button type="button" id="measure" title="Range/bearing line: click two points or aircraft">Measure</button><button type="button" id="clearRbl">Clear</button>
   <label class="mono">vector <select id="vec"><option>0</option><option selected>1</option><option>2</option><option>3</option><option>5</option></select> min</label>
+  <button type="button" id="refBtn" title="Phraseology quick reference (?)">Phraseology</button>
   <button type="button" id="settings">API key</button>
 </header>
 <main>
@@ -105,6 +107,16 @@
     <input id="scnImport" type="file" accept=".json,application/json" hidden>
     <button type="button" id="scnDelete">Delete current</button></p>
   <p><button type="button" id="scnClose">Close</button></p>
+</dialog>
+
+<dialog id="refDlg" style="width:min(1100px, 96vw); max-width:none; height:88vh; padding:0; overflow:hidden">
+  <div style="display:flex; flex-direction:column; height:100%">
+    <p style="margin:0; padding:.5rem .7rem; display:flex; gap:.5rem; align-items:center; border-bottom:1px solid var(--line)">
+      <b style="flex:1">Phraseology quick reference</b>
+      <a id="refPop" class="btnlink" href="phraseology.html" target="_blank" rel="noopener">Open in new tab ↗</a>
+      <button type="button" id="refClose">Close</button></p>
+    <iframe id="refFrame" title="Phraseology quick reference" style="flex:1; border:0; width:100%"></iframe>
+  </div>
 </dialog>
 
 <dialog id="debrief"></dialog>

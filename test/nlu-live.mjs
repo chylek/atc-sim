@@ -23,6 +23,7 @@ const cases = [
   ['Smartwings zero two four, radar contact', true], // airline name, not its telephony designator
   ['Czech zero two four, radar contact', true], // wrong designator
   ['two four, descend flight level one five zero', true], // airline call signs have no abbreviated form
+  ['Skytravel zero two four, climb to flight level two six zero', false], // ICAO wording (Doc 4444 12.3.1.2) includes 'to'
 ];
 let fail = 0;
 for (const model of [MODELS.nlu, MODELS.judge])
