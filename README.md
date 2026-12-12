@@ -84,9 +84,9 @@ correct phrasing.
   adherence check). This is how a wrong readback you missed shows up.
 - **STCA** (orange): straight-line prediction of a loss of separation within 2 minutes. Red means it has
   already happened.
-- **Phraseology** button (or `?`): a quick reference card in a modal, or on its own via *Open in new tab*
+- **Phraseology** button (or `?`): a quick reference card in a modal, or on its own via _Open in new tab_
   (`phraseology.html`, printable). Built from ICAO Doc 4444 ch. 12 and Annex 10 Vol II ch. 5, with paragraph
-  references; lines marked *practice* are common usage rather than quoted ICAO phrases.
+  references; lines marked _practice_ are common usage rather than quoted ICAO phrases.
 - **Labels** can be dragged (mouse or finger) to untangle holding stacks; a leader line keeps them attached.
 - **Measure:** range/bearing line between two points or aircraft. An end snapped to an aircraft follows it.
 
