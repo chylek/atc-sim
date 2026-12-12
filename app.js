@@ -509,11 +509,21 @@ function draw() {
     const ly = y + off.dy;
     const w = Math.max(...lines.map(([l]) => g2.measureText(l).width));
     if (Math.hypot(off.dx - 9, off.dy + 12) > 4) {
-      g2.strokeStyle = col;
-      g2.beginPath();
-      g2.moveTo(x, y);
-      g2.lineTo(lx + (off.dx < 0 ? w : 0), ly - 6);
-      g2.stroke();
+      // leader: from the symbol's edge to the nearest point of the label box (3 px padding), never through the text
+      const bx0 = lx - 3;
+      const by0 = ly - 13;
+      const bx1 = lx + w + 3;
+      const by1 = ly - 13 + lines.length * 12 + 6;
+      const tx = Math.min(Math.max(x, bx0), bx1);
+      const ty = Math.min(Math.max(y, by0), by1);
+      const d = Math.hypot(tx - x, ty - y);
+      if (d > 8) {
+        g2.strokeStyle = col;
+        g2.beginPath();
+        g2.moveTo(x + ((tx - x) / d) * 6, y + ((ty - y) / d) * 6);
+        g2.lineTo(tx, ty);
+        g2.stroke();
+      }
     }
     lines.forEach(([l, c], i) => {
       g2.fillStyle = c;
