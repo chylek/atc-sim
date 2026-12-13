@@ -12,8 +12,7 @@ self.onmessage = async ({ data }) => {
         dtype: 'q8',
         device: 'wasm',
         progress_callback: p =>
-          p.status === 'progress' &&
-          self.postMessage({ progress: { what: 'speech recognition', loaded: p.loaded, total: p.total, file: p.file } }),
+          p.status === 'progress' && self.postMessage({ progress: { kind: 'asr', loaded: p.loaded, total: p.total, file: p.file } }),
       }),
     );
     const out = await (await asr)(audio); // 16 kHz mono Float32Array

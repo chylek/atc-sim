@@ -20,7 +20,7 @@ async function load() {
     if (done) break;
     parts.push(value);
     loaded += value.length;
-    self.postMessage({ progress: { what: 'pilot voices', loaded, total } });
+    self.postMessage({ progress: { kind: 'tts', loaded, total, file: 'voice' } });
   }
   const bytes = new Uint8Array(loaded);
   let o = 0;

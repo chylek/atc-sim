@@ -802,19 +802,26 @@ $('#keyForget').onclick = () => {
 $('#keyClose').onclick = () => $('#keyDlg').close();
 for (const r of document.querySelectorAll('[name=engine]')) r.onchange = () => setEngine(r.value);
 // offline mode: show model download progress, and allow downloading before the first transmission
+// one line per model; Whisper downloads several files at once, so sum them per model
+const dl = { asr: new Map(), tts: new Map() };
 setProgress(p => {
+  dl[p.kind].set(p.file, p);
+  const files = [...dl[p.kind].values()];
   const mb = n => (n / 1e6).toFixed(0);
-  $('#engineState').textContent = `Downloading ${p.what}… ${mb(p.loaded)}${p.total ? ` / ${mb(p.total)}` : ''} MB`;
+  const loaded = files.reduce((s, f) => s + (f.loaded || 0), 0);
+  const total = files.reduce((s, f) => s + (f.total || 0), 0);
+  $(`#${p.kind}State`).textContent = !loaded && !total ? 'starting…' : `downloading… ${mb(loaded)}${total ? ` / ${mb(total)}` : ''} MB`;
 });
 $('#warmUp').onclick = async () => {
   setEngine('local');
   keyUi();
-  $('#engineState').textContent = 'Loading models…';
-  try {
-    await warmUp();
-    $('#engineState').textContent = 'Offline models ready (cached by the browser for next time).';
-  } catch (e) {
-    $('#engineState').textContent = `Could not load the offline models: ${e.message}`;
+  const jobs = warmUp();
+  for (const kind of ['asr', 'tts']) {
+    $(`#${kind}State`).textContent = 'loading…';
+    jobs[kind].then(
+      () => ($(`#${kind}State`).textContent = '✓ ready (cached by the browser)'),
+      e => ($(`#${kind}State`).textContent = `failed: ${e.message}`),
+    );
   }
 };
 strips();

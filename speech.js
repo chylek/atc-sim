@@ -61,7 +61,8 @@ function call(kind, msg, transfer = []) {
     workers[kind].postMessage({ ...msg, id }, transfer);
   });
 }
-export const warmUp = () => Promise.all([call('asr', { audio: new Float32Array(1600) }), call('tts', { text: 'ready', speaker: 'p226' })]);
+// each model loads on its own, so the UI can show two independent progress lines
+export const warmUp = () => ({ asr: call('asr', { audio: new Float32Array(1600) }), tts: call('tts', { text: 'ready', speaker: 'p226' }) });
 
 // VCTK speakers by accent (native English varieties only; non-native accents get a spread of voices)
 const POOLS = {

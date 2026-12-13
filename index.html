@@ -83,7 +83,9 @@
     <label><input type="radio" name="engine" value="local" style="width:auto"> <b>In the browser</b> (free, no key, works
     offline after one ~200 MB download): Whisper base.en + Piper VCTK voices + a rule-based parser. Slower, stricter about
     standard phraseology, no phraseology notes, no scenario generator.</label></p>
-  <p><button type="button" id="warmUp">Use in-browser engine and download now</button> <span class="mono" id="engineState" style="color:var(--dim)"></span></p>
+  <p><button type="button" id="warmUp">Use in-browser engine and download now</button></p>
+  <p class="mono" style="color:var(--dim); margin:.2rem 0">Speech recognition: <span id="asrState">–</span><br>
+    Pilot voices: <span id="ttsState">–</span></p>
   <h3>OpenAI API key</h3>
   <p>Speech recognition, understanding and pilot voices run on your own OpenAI key. It is sent only to
     <code>api.openai.com</code>. A 20-minute session costs a few cents. Your push-to-talk audio goes to OpenAI
