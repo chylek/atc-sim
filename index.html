@@ -72,11 +72,18 @@
     <input id="typed" placeholder="…or type a transmission and press Enter">
     <h2>Flights</h2><div id="strips"></div>
     <h2>Radio log</h2><div id="log"></div>
-    <p style="color:var(--dim);font-size:.75rem">Pilot voices are AI-generated (OpenAI TTS).</p>
+    <p style="color:var(--dim);font-size:.75rem">Pilot voices are AI-generated (OpenAI TTS, or offline: Piper with VCTK speakers, CC BY 4.0).</p>
   </aside>
 </main>
 
 <dialog id="keyDlg">
+  <h3>Speech engine</h3>
+  <p><label><input type="radio" name="engine" value="openai" style="width:auto"> <b>OpenAI</b> (your key): best recognition,
+    accented voices, phraseology grading, scenario generator.</label><br>
+    <label><input type="radio" name="engine" value="local" style="width:auto"> <b>In the browser</b> (free, no key, works
+    offline after one ~200 MB download): Whisper base.en + Piper VCTK voices + a rule-based parser. Slower, stricter about
+    standard phraseology, no phraseology notes, no scenario generator.</label></p>
+  <p><button type="button" id="warmUp">Use in-browser engine and download now</button> <span class="mono" id="engineState" style="color:var(--dim)"></span></p>
   <h3>OpenAI API key</h3>
   <p>Speech recognition, understanding and pilot voices run on your own OpenAI key. It is sent only to
     <code>api.openai.com</code>. A 20-minute session costs a few cents. Your push-to-talk audio goes to OpenAI

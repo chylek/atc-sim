@@ -61,6 +61,22 @@ scenarios live in this browser's localStorage (★ in the picker). Any scenario 
 and an imported file goes through the same checks (markup in text fields is rejected).
 `test/scenarios-e2e.cjs` exercises the whole dialog against the real API.
 
+## Offline engine (no key)
+
+API key dialog → **Speech engine → In the browser**. Everything then runs locally after a one-off download of about
+200 MB (cached by the browser):
+
+| step          | offline                                                                                                                 |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| speech → text | Whisper `base.en` (transformers.js, WASM): ~4.4 s for a 10 s transmission                                               |
+| understanding | `parse.js`, a lenient rule parser (call sign fuzzy-matched, numbers as words or digits)                                 |
+| pilot voice   | Piper `en_GB-vctk-medium` (onnxruntime-web + espeak-ng WASM): ~1.5 s per readback, accent by airline where VCTK has one |
+
+Release-to-readback is about 6 s instead of ~3 s. There are no phraseology notes (only scoring by the simulation) and no
+scenario generator. Third-party code (transformers.js, onnxruntime-web, the phonemizer) is loaded from jsDelivr
+and runs only in the two workers (`local-asr-worker.js`, `local-tts-worker.js`), which cannot read the API key.
+`test/parse.test.mjs` pins the parser on real in-browser Whisper output, mistakes included.
+
 ## How it works
 
 - `sim.js`: 1 s fixed-step kinematics (standard-rate turns, climb/descent rates,
@@ -148,6 +164,10 @@ procedures. Phraseology feedback comes from a language model and can be wrong.
 
 Remake of the _aPP – automatic pseudo-pilot_ demonstrator from the IT-BLP project (University of West Bohemia,
 2015). The ROSE sector layout follows that demonstrator's radar screen. This code is a new implementation.
+
+Offline voices: Piper voice `en_GB-vctk-medium` (Rhasspy) trained on the CSTR VCTK Corpus, University of Edinburgh,
+CC BY 4.0. Speech recognition: OpenAI Whisper `base.en` (MIT) via transformers.js (Apache-2.0). Phonemes: espeak-ng
+(GPL-3.0) in `@diffusionstudio/piper-wasm`, loaded at runtime from a CDN, not distributed with this repo.
 
 ## License
 

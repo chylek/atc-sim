@@ -6,7 +6,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node test/sim.test.mjs && node test/features.test.mjs && node test/approach.test.mjs && node test/scenarios.test.mjs",
+    "test": "node test/sim.test.mjs && node test/features.test.mjs && node test/approach.test.mjs && node test/parse.test.mjs && node test/scenarios.test.mjs",
     "lint": "biome ci .",
     "format": "biome check --write ."
   },

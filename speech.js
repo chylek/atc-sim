@@ -1,6 +1,8 @@
 // Speech in/out and language understanding. Bring-your-own OpenAI key: it is kept in
 // localStorage and sent only to api.openai.com, straight from the browser (the API allows CORS).
-// ponytail: OpenAI only; Azure/ElevenLabs would be two more transcribe()/speak() variants.
+// Optional offline engine: Whisper + Piper in workers (local-*-worker.js) and the rule parser in parse.js.
+
+import { parse } from './parse.js';
 
 const API = 'https://api.openai.com/v1';
 // Picked 2026-12-11. nlu must be fast (the pilot waits on it: 5.4-mini ~0.8 s vs 5.6-sol ~1.7 s, same instructions);
@@ -31,7 +33,69 @@ async function post(path, body) {
   return r;
 }
 
+// ---------- engine: OpenAI (BYOK) or everything in the browser (workers, no key) ----------
+export const getEngine = () => (localStorage.getItem('atc.engine') === 'local' ? 'local' : 'openai');
+export const setEngine = e => localStorage.setItem('atc.engine', e === 'local' ? 'local' : 'openai');
+let onProgress = () => {};
+export const setProgress = f => {
+  onProgress = f;
+};
+const workers = {};
+const pending = new Map();
+let seq = 0;
+function call(kind, msg, transfer = []) {
+  if (!workers[kind]) {
+    const w = kind === 'asr' ? new Worker('local-asr-worker.js', { type: 'module' }) : new Worker('local-tts-worker.js');
+    w.onmessage = ({ data }) => {
+      if (data.progress) return onProgress(data.progress);
+      const p = pending.get(data.id);
+      pending.delete(data.id);
+      if (data.error) p?.reject(new Error(`${kind}: ${data.error}`));
+      else p?.resolve(data);
+    };
+    workers[kind] = w;
+  }
+  return new Promise((resolve, reject) => {
+    const id = ++seq;
+    pending.set(id, { resolve, reject });
+    workers[kind].postMessage({ ...msg, id }, transfer);
+  });
+}
+export const warmUp = () => Promise.all([call('asr', { audio: new Float32Array(1600) }), call('tts', { text: 'ready', speaker: 'p226' })]);
+
+// VCTK speakers by accent (native English varieties only; non-native accents get a spread of voices)
+const POOLS = {
+  irish: ['p245', 'p298', 'p364'],
+  english: ['p226', 'p227', 'p232', 'p243'],
+  scottish: ['p237', 'p241', 'p246', 'p247'],
+  american: ['p311', 'p334', 'p345', 'p360'],
+  female: ['p225', 'p228', 'p266', 'p294', 'p303', 'p314'],
+  other: ['p226', 'p232', 'p237', 'p246', 'p251', 'p302', 'p311', 'p326', 'p347', 'p374', 'p376', 'p292'],
+};
+const hash = s => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
+export function vctkSpeaker(voice, accent) {
+  const a = String(accent).toLowerCase();
+  const pool = ['coral', 'nova', 'shimmer'].includes(voice)
+    ? POOLS.female
+    : /irish/.test(a)
+      ? POOLS.irish
+      : /british|english/.test(a)
+        ? POOLS.english
+        : /scottish/.test(a)
+          ? POOLS.scottish
+          : /american/.test(a)
+            ? POOLS.american
+            : POOLS.other;
+  return pool[hash(`${voice}/${a}`) % pool.length];
+}
+
 export async function transcribe(blob, prompt) {
+  if (getEngine() === 'local') {
+    // decode + resample to 16 kHz mono on the main thread, recognise in the worker
+    const buf = await new OfflineAudioContext(1, 16000, 16000).decodeAudioData(await blob.arrayBuffer());
+    const audio = buf.getChannelData(0).slice();
+    return (await call('asr', { audio }, [audio.buffer])).text;
+  }
   const fd = new FormData();
   const ext = blob.type.includes('mp4') ? 'mp4' : blob.type.includes('ogg') ? 'ogg' : 'webm';
   fd.append('file', blob, `ptt.${ext}`);
@@ -120,6 +184,7 @@ The trainee is the radar controller. You get the speech-recognition transcript o
 4. standard: the same message in correct ICAO phraseology, numbers as plain words (zero one two three four five six seven eight niner, "decimal").`;
 
 export async function understand(text, traffic, sc, model = MODELS.nlu) {
+  if (getEngine() === 'local') return parse(text, traffic, sc); // rules instead of a model, no phraseology notes
   const apt = sc.airport
     ? ` Approach control for ${sc.airport.name}: runways ${sc.airport.runways.map(r => r.id).join(', ')} (ILS), transition altitude ${sc.ta} ft, QNH 1013, tower ${sc.airport.tower.join(' ')}. Below the transition altitude levels are altitudes in feet; when first clearing an aircraft below it the QNH should be included.`
     : '';
@@ -142,6 +207,10 @@ Transcript: "${text}"`;
 }
 
 export async function speak(text, voice, accent, distress = false) {
+  if (getEngine() === 'local') {
+    const { pcm, rate, ms } = await call('tts', { text, speaker: vctkSpeaker(voice, accent), speed: distress ? 1.35 : 1.25 });
+    return { pcm, rate, ms };
+  }
   const r = await post('/audio/speech', {
     model: MODELS.tts,
     voice,
@@ -178,7 +247,11 @@ const radioChain = (c, src) => {
 // Plays mp3 bytes through band-pass + clipping + hiss + squelch tail. Resolves when done.
 export async function playRadio(bytes, level = 0.06) {
   const c = audio();
-  const buf = await c.decodeAudioData(bytes);
+  // OpenAI gives mp3 bytes, the offline voice raw PCM
+  const buf = bytes.pcm
+    ? new AudioBuffer({ length: bytes.pcm.length, sampleRate: bytes.rate, numberOfChannels: 1 })
+    : await c.decodeAudioData(bytes);
+  if (bytes.pcm) buf.copyToChannel(bytes.pcm, 0);
   // TTS ends with ~0.4 s of silence: cut it so the squelch tail follows the last word
   const d = buf.getChannelData(0);
   let last = d.length - 1;

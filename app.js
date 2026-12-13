@@ -6,19 +6,24 @@ import {
   audio,
   forgetKey,
   generateScenario,
+  getEngine,
   getKey,
   keyRemembered,
   MODELS,
   micStart,
   micStop,
   playRadio,
+  setEngine,
   setKey,
+  setProgress,
   speak,
   transcribe,
   understand,
+  warmUp,
 } from './speech.js';
 
 const $ = s => document.querySelector(s);
+const ready = () => getEngine() === 'local' || !!getKey(); // offline mode needs no key
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`); // scenario files and transcripts are untrusted
 const q = new URLSearchParams(location.search);
 const loadCustom = () => {
@@ -64,7 +69,7 @@ const queue = [];
 let radioBusy = false;
 let holdUntil = 0; // after a controller transmission, other pilots wait for the addressed one's reply
 function pilotSays(ac, text, urgent = false, call = false) {
-  const bytes = getKey()
+  const bytes = ready()
     ? speak(text, ac.voice, ac.accent, /^(MAYDAY|PAN)/.test(text)).catch(e => {
         log('sys', 'TTS', e.message);
         return null;
@@ -162,7 +167,7 @@ async function respond(text) {
 // ---------- push to talk ----------
 async function pttDown() {
   if (keying || over) return;
-  if (!getKey()) return openKeyDlg();
+  if (!ready()) return openKeyDlg();
   keying = true;
   keyT = performance.now();
   $('#ptt').classList.add('rec');
@@ -219,7 +224,7 @@ $('#ptt').addEventListener('pointerdown', e => {
 for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) $('#ptt').addEventListener(ev, pttUp);
 $('#typed').addEventListener('keydown', e => {
   if (e.key !== 'Enter') return;
-  if (!getKey()) return openKeyDlg();
+  if (!ready()) return openKeyDlg();
   audio().resume();
   holdUntil = performance.now() + 6000;
   controllerSaid(e.target.value.trim());
@@ -265,7 +270,7 @@ function run(on) {
 }
 $('#start').onclick = () => {
   if (over) return;
-  if (!getKey()) openKeyDlg();
+  if (!ready()) openKeyDlg();
   audio().resume();
   run(!timer);
 };
@@ -668,7 +673,7 @@ async function end() {
         .map(p => `<tr><td class="mono">${fmt(p.t)}</td>${pts(p.pts)}<td>${esc(p.text)}</td></tr>`)
         .join('') || '<tr><td>none</td></tr>'
     }</table>
-    <h3>Phraseology (${game.transmissions.length - bad.length}/${game.transmissions.length} transmissions clean, −5 per issue)</h3>
+    <h3>Phraseology (${game.transmissions.length - bad.length}/${game.transmissions.length} transmissions clean, −5 per issue)${getEngine() === 'local' ? ' – not graded in offline mode' : ''}</h3>
     <table>${bad.map(t => `<tr><td class="mono">${fmt(t.t)}</td><td>“${esc(t.text)}”<br><span style="color:var(--warn)">${t.issues.map(esc).join('<br>')}</span>${t.standard ? `<br><span style="color:var(--acc)">✓ ${esc(t.standard)}</span>` : ''}</td></tr>`).join('') || '<tr><td>no issues</td></tr>'}</table>
     <p><button type="button" id="again">Play again</button> <button type="button" id="debriefClose">Close</button></p>`;
   $('#again').onclick = () => location.reload(); // no inline handlers: the CSP forbids them
@@ -698,7 +703,8 @@ $('#scnTools').onclick = () => {
 };
 $('#scnClose').onclick = () => $('#scnDlg').close();
 $('#genGo').onclick = async () => {
-  if (!getKey()) return openKeyDlg();
+  if (getEngine() === 'local' || !getKey())
+    return status('Generating scenarios needs the OpenAI engine and a key (Speech engine in the API key dialog).');
   const req = $('#genReq').value.trim(),
     level = $('#genLevel').value;
   $('#genGo').disabled = true;
@@ -775,6 +781,7 @@ function openKeyDlg() {
   $('#keyDlg').showModal();
 }
 const keyUi = () => {
+  for (const r of document.querySelectorAll('[name=engine]')) r.checked = r.value === getEngine();
   $('#keyIn').value = getKey();
   $('#keyRemember').checked = keyRemembered();
   $('#keyState').textContent = !getKey()
@@ -793,4 +800,21 @@ $('#keyForget').onclick = () => {
   keyUi();
 };
 $('#keyClose').onclick = () => $('#keyDlg').close();
+for (const r of document.querySelectorAll('[name=engine]')) r.onchange = () => setEngine(r.value);
+// offline mode: show model download progress, and allow downloading before the first transmission
+setProgress(p => {
+  const mb = n => (n / 1e6).toFixed(0);
+  $('#engineState').textContent = `Downloading ${p.what}… ${mb(p.loaded)}${p.total ? ` / ${mb(p.total)}` : ''} MB`;
+});
+$('#warmUp').onclick = async () => {
+  setEngine('local');
+  keyUi();
+  $('#engineState').textContent = 'Loading models…';
+  try {
+    await warmUp();
+    $('#engineState').textContent = 'Offline models ready (cached by the browser for next time).';
+  } catch (e) {
+    $('#engineState').textContent = `Could not load the offline models: ${e.message}`;
+  }
+};
 strips();
